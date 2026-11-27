@@ -1752,6 +1752,15 @@ static int pl011_hwinit(struct uart_port *port)
 	if (retval)
 		return retval;
 
+	{
+		u64 dt_rate = 0;
+
+		if (port->dev && port->dev->of_node &&
+		    !of_property_read_u64(port->dev->of_node, "clock-rate", &dt_rate) &&
+		    dt_rate > 19200000)
+			clk_set_rate(uap->clk, (unsigned long)dt_rate);
+	}
+
 	uap->port.uartclk = clk_get_rate(uap->clk);
 
 	/* Clear pending error and receive interrupts */
