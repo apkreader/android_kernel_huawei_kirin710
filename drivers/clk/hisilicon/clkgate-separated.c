@@ -300,7 +300,8 @@ static void __init kirin710_gate_setup(struct device_node *np)
 	else if (!strcmp(name, "clk_usb2otg_ref") || !strcmp(name, "clk_usb2otg") ||
 		 !strcmp(name, "hclk_usb2otgfreq") || !strcmp(name, "pclk_wd0") ||
 		 !strcmp(name, "pclk_wd0_high") || !strcmp(name, "clk_sdio") ||
-		 !strcmp(name, "hclk_sdio") ||
+		 !strcmp(name, "hclk_sdio") || !strcmp(name, "clk_uart4") ||
+		 !strcmp(name, "pclk_uart4") ||
 		 !strcmp(name, "peri_volt_hold"))
 		parent_compatible = "hisilicon,clk-crgctrl";
 	else
@@ -400,6 +401,10 @@ static void __init kirin710_mux_setup(struct device_node *np)
 		   of_property_read_bool(np, "hiword")) {
 		flags = CLK_MUX_HIWORD_MASK;
 		clk_flags = CLK_SET_RATE_PARENT;
+	} else if (!strcmp(name, "clkmux_uarth") && mux[1] == BIT(4) &&
+		   of_property_read_bool(np, "hiword")) {
+		flags = CLK_MUX_HIWORD_MASK;
+		clk_flags = CLK_SET_RATE_PARENT;
 	} else if (!strcmp(name, "clk_sdio_muxpl") && mux[1] == GENMASK(5, 4) &&
 		   of_property_read_bool(np, "hiword")) {
 		parents[0] = of_clk_get_parent_name(np, 0);
@@ -455,6 +460,9 @@ static void __init kirin710_div_setup(struct device_node *np)
 	} else if (!strcmp(name, "clk_sdio_div") && div[1] == GENMASK(3, 0) &&
 		   range[0] == 16 && of_property_read_bool(np, "hiword")) {
 		flags = CLK_DIVIDER_HIWORD_MASK;
+	} else if (!strcmp(name, "clkdiv_uarth") && div[1] == GENMASK(15, 12) &&
+		   range[0] == 16 && of_property_read_bool(np, "hiword")) {
+		flags = CLK_DIVIDER_HIWORD_MASK;
 	} else {
 		return;
 	}
@@ -467,8 +475,8 @@ static void __init kirin710_div_setup(struct device_node *np)
 	if (!reg)
 		return;
 
-	hw = clk_hw_register_divider(NULL, name, parent, 0, reg, 0, hweight32(div[1]),
-				     flags, NULL);
+	hw = clk_hw_register_divider(NULL, name, parent, 0, reg, __ffs(div[1]),
+				     hweight32(div[1]), flags, NULL);
 	if (!IS_ERR(hw)) {
 		ret = of_clk_add_hw_provider(np, of_clk_hw_simple_get, hw);
 		if (!ret)
@@ -499,7 +507,8 @@ static void __init kirin710_hiword_gate_setup(struct device_node *np)
 	if (!strcmp(name, "clk_usb_tcxo_en"))
 		parent_compatible = "hisilicon,clk-pctrl";
 	else if (!strcmp(name, "autodiv_sysbus") || !strcmp(name, "clk_gt_sec") ||
-		 !strcmp(name, "clk_sdio_gt") || !strcmp(name, "clk_sdio_sys_gt"))
+		 !strcmp(name, "clk_sdio_gt") || !strcmp(name, "clk_sdio_sys_gt") ||
+		 !strcmp(name, "gt_clk_320m_pll") || !strcmp(name, "clkgt_uarth"))
 		parent_compatible = "hisilicon,clk-crgctrl";
 	else
 		return;
