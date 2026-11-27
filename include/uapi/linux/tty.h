@@ -40,7 +40,7 @@
 #define N_DEVELOPMENT	29	/* Manual out-of-tree testing */
 #define N_CAN327	30	/* ELM327 based OBD-II interfaces */
 
-/* Always the newest line discipline + 1 */
-#define NR_LDISCS	31
+/* Always the newest line discipline + 1 (bumped to 40 for Hi1102 N_HW_BFG=35) */
+#define NR_LDISCS	40
 
 #endif /* _UAPI_LINUX_TTY_H */
