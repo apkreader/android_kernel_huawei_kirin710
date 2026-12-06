@@ -973,4 +973,13 @@ source "drivers/leds/trigger/Kconfig"
 comment "Simple LED drivers"
 source "drivers/leds/simple/Kconfig"
 
+config LEDS_HISI_VIBRATOR
+	tristate "HiSilicon regulator-powered vibrator"
+	depends on LEDS_CLASS && REGULATOR && OF
+	select LEDS_TRIGGERS
+	select LEDS_TRIGGER_TRANSIENT
+	help
+	  Expose a regulator-powered motor through the timed LED trigger used
+	  by Huawei's Android vibrator HAL.
+
 endif # NEW_LEDS

@@ -312,25 +312,16 @@ struct spmi_device *kirin710_pmic_get_sdev(void)
 }
 EXPORT_SYMBOL_GPL(kirin710_pmic_get_sdev);
 
-static int kirin710_ufs_regulator_probe(struct spmi_device *sdev)
+static int kirin710_register_supply(struct spmi_device *sdev, struct regmap *map,
+				    struct device_node *node, const char *name)
 {
 	struct device *dev = &sdev->dev;
 	struct regulator_config config = { .dev = dev };
 	struct regulator_desc *desc;
-	struct device_node *ufs;
-	struct device_node *node;
 	u32 ctrl[3], vset[2], count;
 	unsigned int *table;
 	int ret;
 
-	if (!of_machine_is_compatible("hisilicon,kirin710"))
-		return -ENODEV;
-
-	ufs = of_find_compatible_node(NULL, NULL, "hisilicon,kirin-ufs");
-	if (!ufs)
-		return -ENODEV;
-	node = of_parse_phandle(ufs, "vcc-supply", 0);
-	of_node_put(ufs);
 	if (!node)
 		return -ENODEV;
 
@@ -362,7 +353,7 @@ static int kirin710_ufs_regulator_probe(struct spmi_device *sdev)
 	if (ret)
 		goto put_node;
 
-	desc->name = "kirin710-ufs-vcc";
+	desc->name = name;
 	desc->type = REGULATOR_VOLTAGE;
 	desc->owner = THIS_MODULE;
 	desc->ops = &kirin710_ufs_ops;
@@ -375,11 +366,7 @@ static int kirin710_ufs_regulator_probe(struct spmi_device *sdev)
 	of_property_read_u32(node, "hisilicon,hisi-enable-time-us", &desc->enable_time);
 	of_property_read_u32(node, "hisilicon,hisi-off-on-delay-us", &desc->off_on_delay);
 
-	config.regmap = devm_regmap_init_spmi_ext(sdev, &kirin710_pmic_regmap);
-	if (IS_ERR(config.regmap)) {
-		ret = PTR_ERR(config.regmap);
-		goto put_node;
-	}
+	config.regmap = map;
 	config.of_node = node;
 	config.init_data = of_get_regulator_init_data(dev, node, desc);
 	if (!config.init_data) {
@@ -387,7 +374,42 @@ static int kirin710_ufs_regulator_probe(struct spmi_device *sdev)
 		goto put_node;
 	}
 	ret = PTR_ERR_OR_ZERO(devm_regulator_register(dev, desc, &config));
-	if (!ret && sdev->usid == 0) {
+put_node:
+	of_node_put(node);
+	return ret;
+}
+
+static int kirin710_ufs_regulator_probe(struct spmi_device *sdev)
+{
+	struct device *dev = &sdev->dev;
+	struct device_node *consumer, *supply;
+	struct regmap *map;
+	int ret;
+
+	if (!of_machine_is_compatible("hisilicon,kirin710"))
+		return -ENODEV;
+	consumer = of_find_compatible_node(NULL, NULL, "hisilicon,kirin-ufs");
+	supply = of_parse_phandle(consumer, "vcc-supply", 0);
+	of_node_put(consumer);
+	if (!supply)
+		return -ENODEV;
+	map = devm_regmap_init_spmi_ext(sdev, &kirin710_pmic_regmap);
+	if (IS_ERR(map)) {
+		of_node_put(supply);
+		return PTR_ERR(map);
+	}
+	ret = kirin710_register_supply(sdev, map, supply, "kirin710-ufs-vcc");
+	if (ret)
+		return ret;
+	consumer = of_find_compatible_node(NULL, NULL, "hisilicon,vibrator");
+	supply = of_parse_phandle(consumer, "vibrator-vdd-supply", 0);
+	of_node_put(consumer);
+	if (supply) {
+		ret = kirin710_register_supply(sdev, map, supply, "kirin710-vibrator-vdd");
+		if (ret)
+			dev_warn(dev, "failed to register vibrator supply: %d\n", ret);
+	}
+	if (sdev->usid == 0) {
 		kirin710_pmic_sdev = sdev;
 		int clk_ret = kirin710_register_abb(sdev);
 
@@ -398,9 +420,7 @@ static int kirin710_ufs_regulator_probe(struct spmi_device *sdev)
 			dev_warn(dev, "failed to register clk_pmu32kb: %d\n", clk_ret);
 	}
 
-put_node:
-	of_node_put(node);
-	return ret;
+	return 0;
 }
 
 static const struct of_device_id kirin710_pmic_ids[] = {
