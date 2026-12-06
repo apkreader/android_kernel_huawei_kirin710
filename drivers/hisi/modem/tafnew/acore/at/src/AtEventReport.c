@@ -16705,6 +16705,39 @@ VOS_UINT32 AT_IsBroadcastPsEvt(
 }
 
 
+/* Each GET confirmation carries ulCidNum entries after its fixed header. */
+static bool AT_PsListFits(const TAF_PS_EVT_STRU *evt, VOS_UINT32 payload)
+{
+#define CHECK_PS_LIST(event, type, member)                                      \
+    case ID_EVT_TAF_PS_GET_##event##_CNF: {                                     \
+        const TAF_PS_GET_##type##_CNF_STRU *list = (const void *)evt->aucContent; \
+        const size_t header = offsetof(TAF_PS_GET_##type##_CNF_STRU, member);    \
+        return payload >= header && list->ulCidNum <= TAF_MAX_CID + 1 &&        \
+               list->ulCidNum <= (payload - header) / sizeof(list->member[0]);   \
+    }
+
+    switch (evt->ulEvtId) {
+    CHECK_PS_LIST(PDP_CONTEXT_STATE, PDP_STATE, astCidStateInfo)
+    CHECK_PS_LIST(PRIM_PDP_CONTEXT_INFO, PRIM_PDP_CONTEXT_INFO, astPdpContextQueryInfo)
+    CHECK_PS_LIST(SEC_PDP_CONTEXT_INFO, SEC_PDP_CONTEXT_INFO, astPdpContextQueryInfo)
+    CHECK_PS_LIST(PDP_IP_ADDR_INFO, PDP_IP_ADDR_INFO, astPdpAddrQueryInfo)
+    CHECK_PS_LIST(DYNAMIC_PRIM_PDP_CONTEXT_INFO, DYNAMIC_PRIM_PDP_CONTEXT_INFO, astPdpContxtInfo)
+    CHECK_PS_LIST(DYNAMIC_SEC_PDP_CONTEXT_INFO, DYNAMIC_SEC_PDP_CONTEXT_INFO, astPdpContxtInfo)
+    CHECK_PS_LIST(TFT_INFO, TFT_INFO, astTftQueryInfo)
+    CHECK_PS_LIST(DYNAMIC_TFT_INFO, DYNAMIC_TFT_INFO, astPfTftInfo)
+    CHECK_PS_LIST(UMTS_QOS_INFO, UMTS_QOS_INFO, astUmtsQosQueryInfo)
+    CHECK_PS_LIST(UMTS_QOS_MIN_INFO, UMTS_QOS_MIN_INFO, astUmtsQosQueryInfo)
+    CHECK_PS_LIST(DYNAMIC_UMTS_QOS_INFO, DYNAMIC_UMTS_QOS_INFO, astUmtsQosQueryInfo)
+    CHECK_PS_LIST(EPS_QOS_INFO, EPS_QOS_INFO, astEpsQosInfo)
+    CHECK_PS_LIST(DYNAMIC_EPS_QOS_INFO, DYNAMIC_EPS_QOS_INFO, astEpsQosInfo)
+    CHECK_PS_LIST(PDP_DNS_INFO, PDP_DNS_INFO, astPdpDnsQueryInfo)
+    CHECK_PS_LIST(AUTHDATA_INFO, AUTHDATA_INFO, astAuthDataQueryInfo)
+    default:
+        return true;
+    }
+#undef CHECK_PS_LIST
+}
+
 VOS_VOID AT_RcvTafPsEvt(
     TAF_PS_EVT_STRU                     *pstEvt
 )
@@ -16718,6 +16751,16 @@ VOS_VOID AT_RcvTafPsEvt(
     /* ³õÊ¼»¯ */
     ulResult    = VOS_OK;
     pEvtFunc    = VOS_NULL_PTR;
+    /* VOS length excludes the transport header, but includes ulMsgName and ulEvtId. */
+    const VOS_UINT32 prefix = offsetof(TAF_PS_EVT_STRU, aucContent) - VOS_MSG_HEAD_LENGTH;
+    if (pstEvt->stHeader.ulLength < prefix + sizeof(*pstCtrl))
+        return;
+
+    if (!AT_PsListFits(pstEvt, pstEvt->stHeader.ulLength - prefix)) {
+        AT_WARN_LOG("AT_RcvTafPsEvt: invalid packet-data list");
+        return;
+    }
+
     pstCtrl     = (TAF_CTRL_STRU*)(pstEvt->aucContent);
 
     if ( AT_FAILURE == At_ClientIdToUserId(pstCtrl->usClientId,

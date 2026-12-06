@@ -1332,7 +1332,7 @@ typedef struct
 
     TAF_PS_CAUSE_ENUM_UINT32            enCause;
     VOS_UINT32                          ulCidNum;
-    TAF_PRI_PDP_QUERY_INFO_STRU         astPdpContextQueryInfo[0]; //lint !e43
+    TAF_PRI_PDP_QUERY_INFO_STRU         astPdpContextQueryInfo[];
 } TAF_PS_GET_PRIM_PDP_CONTEXT_INFO_CNF_STRU;
 
 /*****************************************************************************
@@ -1403,7 +1403,7 @@ typedef struct
 
     TAF_PS_CAUSE_ENUM_UINT32            enCause;
     VOS_UINT32                          ulCidNum;
-    TAF_PDP_SEC_CONTEXT_STRU            astPdpContextQueryInfo[0]; //lint !e43
+    TAF_PDP_SEC_CONTEXT_STRU            astPdpContextQueryInfo[];
 } TAF_PS_GET_SEC_PDP_CONTEXT_INFO_CNF_STRU;
 
 
@@ -1458,7 +1458,7 @@ typedef struct
 
     TAF_PS_CAUSE_ENUM_UINT32            enCause;
     VOS_UINT32                          ulCidNum;
-    TAF_CID_STATE_STRU                  astCidStateInfo[0]; //lint !e43
+    TAF_CID_STATE_STRU                  astCidStateInfo[];
 } TAF_PS_GET_PDP_STATE_CNF_STRU;
 
 
@@ -1568,7 +1568,7 @@ typedef struct
 
     TAF_PS_CAUSE_ENUM_UINT32            enCause;
     VOS_UINT32                          ulCidNum;
-    TAF_TFT_QUREY_INFO_STRU             astTftQueryInfo[0]; //lint !e43
+    TAF_TFT_QUREY_INFO_STRU             astTftQueryInfo[];
 } TAF_PS_GET_TFT_INFO_CNF_STRU;
 
 
@@ -1683,7 +1683,7 @@ typedef struct
 
     TAF_PS_CAUSE_ENUM_UINT32            enCause;
     VOS_UINT32                          ulCidNum;
-    TAF_UMTS_QOS_QUERY_INFO_STRU        astUmtsQosQueryInfo[0]; //lint !e43
+    TAF_UMTS_QOS_QUERY_INFO_STRU        astUmtsQosQueryInfo[];
 } TAF_PS_GET_UMTS_QOS_INFO_CNF_STRU;
 
 
@@ -1719,7 +1719,7 @@ typedef struct
 
     TAF_PS_CAUSE_ENUM_UINT32            enCause;
     VOS_UINT32                          ulCidNum;
-    TAF_UMTS_QOS_QUERY_INFO_STRU        astUmtsQosQueryInfo[0]; //lint !e43
+    TAF_UMTS_QOS_QUERY_INFO_STRU        astUmtsQosQueryInfo[];
 } TAF_PS_GET_UMTS_QOS_MIN_INFO_CNF_STRU;
 
 
@@ -1747,7 +1747,7 @@ typedef struct
 
     TAF_PS_CAUSE_ENUM_UINT32            enCause;
     VOS_UINT32                          ulCidNum;
-    TAF_UMTS_QOS_QUERY_INFO_STRU        astUmtsQosQueryInfo[0]; //lint !e43
+    TAF_UMTS_QOS_QUERY_INFO_STRU        astUmtsQosQueryInfo[];
 } TAF_PS_GET_DYNAMIC_UMTS_QOS_INFO_CNF_STRU;
 
 
@@ -1858,7 +1858,7 @@ typedef struct
 
     TAF_PS_CAUSE_ENUM_UINT32            enCause;
     VOS_UINT32                          ulCidNum;
-    TAF_PDP_ADDR_QUERY_INFO_STRU        astPdpAddrQueryInfo[0]; //lint !e43
+    TAF_PDP_ADDR_QUERY_INFO_STRU        astPdpAddrQueryInfo[];
 } TAF_PS_GET_PDP_IP_ADDR_INFO_CNF_STRU;
 
 typedef struct
@@ -1981,7 +1981,7 @@ typedef struct
 
     TAF_PS_CAUSE_ENUM_UINT32            enCause;
     VOS_UINT32                          ulCidNum;
-    TAF_PDP_DYNAMIC_PRIM_EXT_STRU       astPdpContxtInfo[0]; //lint !e43
+    TAF_PDP_DYNAMIC_PRIM_EXT_STRU       astPdpContxtInfo[];
 } TAF_PS_GET_DYNAMIC_PRIM_PDP_CONTEXT_INFO_CNF_STRU;
 
 
@@ -2022,7 +2022,7 @@ typedef struct
 
     TAF_PS_CAUSE_ENUM_UINT32            enCause;
     VOS_UINT32                          ulCidNum;
-    TAF_PDP_DYNAMIC_SEC_EXT_STRU        astPdpContxtInfo[0]; //lint !e43
+    TAF_PDP_DYNAMIC_SEC_EXT_STRU        astPdpContxtInfo[];
 } TAF_PS_GET_DYNAMIC_SEC_PDP_CONTEXT_INFO_CNF_STRU;
 
 
@@ -2050,7 +2050,7 @@ typedef struct
 
     TAF_PS_CAUSE_ENUM_UINT32            enCause;
     VOS_UINT32                          ulCidNum;
-    TAF_PF_TFT_STRU                     astPfTftInfo[0]; //lint !e43
+    TAF_PF_TFT_STRU                     astPfTftInfo[];
 } TAF_PS_GET_DYNAMIC_TFT_INFO_CNF_STRU;
 
 
@@ -2116,7 +2116,7 @@ typedef struct
 
     TAF_PS_CAUSE_ENUM_UINT32            enCause;
     VOS_UINT32                          ulCidNum;
-    TAF_EPS_QOS_EXT_STRU                astEpsQosInfo[0]; //lint !e43
+    TAF_EPS_QOS_EXT_STRU                astEpsQosInfo[];
 } TAF_PS_GET_EPS_QOS_INFO_CNF_STRU;
 
 
@@ -2144,7 +2144,7 @@ typedef struct
 
     TAF_PS_CAUSE_ENUM_UINT32            enCause;
     VOS_UINT32                          ulCidNum;
-    TAF_EPS_QOS_EXT_STRU                astEpsQosInfo[0]; //lint !e43
+    TAF_EPS_QOS_EXT_STRU                astEpsQosInfo[];
 } TAF_PS_GET_DYNAMIC_EPS_QOS_INFO_CNF_STRU;
 
 
@@ -2469,7 +2469,7 @@ typedef struct
 
     TAF_PS_CAUSE_ENUM_UINT32            enCause;
     VOS_UINT32                          ulCidNum;
-    TAF_AUTH_QUERY_INFO_STRU            astPdpAuthQueryInfo[0]; //lint !e43
+    TAF_AUTH_QUERY_INFO_STRU            astPdpAuthQueryInfo[];
 } TAF_PS_GET_PDP_AUTH_INFO_CNF_STRU;
 
 
@@ -2515,7 +2515,7 @@ typedef struct
 
     TAF_PS_CAUSE_ENUM_UINT32            enCause;
     VOS_UINT32                          ulCidNum;
-    TAF_DNS_QUERY_INFO_STRU             astPdpDnsQueryInfo[0]; //lint !e43
+    TAF_DNS_QUERY_INFO_STRU             astPdpDnsQueryInfo[];
 } TAF_PS_GET_PDP_DNS_INFO_CNF_STRU;
 
 
@@ -2753,7 +2753,7 @@ typedef struct
 
     TAF_PS_CAUSE_ENUM_UINT32            enCause;
     VOS_UINT32                          ulCidNum;
-    TAF_AUTHDATA_QUERY_INFO_STRU        astAuthDataQueryInfo[0]; //lint !e43
+    TAF_AUTHDATA_QUERY_INFO_STRU        astAuthDataQueryInfo[];
 } TAF_PS_GET_AUTHDATA_INFO_CNF_STRU;
 
 
