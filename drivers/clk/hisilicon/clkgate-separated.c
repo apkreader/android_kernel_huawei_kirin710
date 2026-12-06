@@ -302,6 +302,8 @@ static void __init kirin710_gate_setup(struct device_node *np)
 		 !strcmp(name, "pclk_wd0_high") || !strcmp(name, "clk_sdio") ||
 		 !strcmp(name, "hclk_sdio") || !strcmp(name, "clk_uart4") ||
 		 !strcmp(name, "pclk_uart4") ||
+		 !strcmp(name, "clk_mdm2gps0") || !strcmp(name, "clk_mdm2gps1") ||
+		 !strcmp(name, "clk_mdm2gps2") ||
 		 !strcmp(name, "peri_volt_hold"))
 		parent_compatible = "hisilicon,clk-crgctrl";
 	else
@@ -378,7 +380,7 @@ static void __iomem *__init kirin710_crg_clock_reg(struct device_node *np,
 
 static void __init kirin710_mux_setup(struct device_node *np)
 {
-	const char *name, *parents[2];
+	const char *name, *parents[4];
 	struct clk_hw *hw;
 	void __iomem *reg;
 	u32 mux[2];
@@ -391,6 +393,7 @@ static void __init kirin710_mux_setup(struct device_node *np)
 		return;
 
 	unsigned long clk_flags = 0;
+	unsigned int i, num_parents = 2;
 
 	if (!strcmp(name, "clk_wd0_mux") && mux[1] == BIT(17)) {
 		flags = CLK_MUX_READ_ONLY;
@@ -405,6 +408,10 @@ static void __init kirin710_mux_setup(struct device_node *np)
 		   of_property_read_bool(np, "hiword")) {
 		flags = CLK_MUX_HIWORD_MASK;
 		clk_flags = CLK_SET_RATE_PARENT;
+	} else if (!strcmp(name, "clkmux_gps_ref") && mux[1] == GENMASK(6, 5) &&
+		   of_property_read_bool(np, "hiword")) {
+		flags = CLK_MUX_HIWORD_MASK;
+		num_parents = 4;
 	} else if (!strcmp(name, "clk_sdio_muxpl") && mux[1] == GENMASK(5, 4) &&
 		   of_property_read_bool(np, "hiword")) {
 		parents[0] = of_clk_get_parent_name(np, 0);
@@ -415,17 +422,18 @@ static void __init kirin710_mux_setup(struct device_node *np)
 		return;
 	}
 
-	parents[0] = of_clk_get_parent_name(np, 0);
-	parents[1] = of_clk_get_parent_name(np, 1);
-	if (!parents[0] || !parents[1])
-		return;
+	for (i = 0; i < num_parents; i++) {
+		parents[i] = of_clk_get_parent_name(np, i);
+		if (!parents[i])
+			return;
+	}
 
 	reg = kirin710_crg_clock_reg(np, mux[0]);
 	if (!reg)
 		return;
 
-	hw = clk_hw_register_mux(NULL, name, parents, ARRAY_SIZE(parents), clk_flags,
-				 reg, __ffs(mux[1]), 1, flags, NULL);
+	hw = clk_hw_register_mux(NULL, name, parents, num_parents, clk_flags,
+				 reg, __ffs(mux[1]), hweight32(mux[1]), flags, NULL);
 	if (!IS_ERR(hw)) {
 		ret = of_clk_add_hw_provider(np, of_clk_hw_simple_get, hw);
 		if (!ret)

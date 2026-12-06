@@ -178,3 +178,4 @@ endif
 endif
 
 obj-y += gps_ref_clk.o hifi_vos.o
+obj-y += kirin710_gnss_clock.o
