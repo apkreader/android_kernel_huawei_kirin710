@@ -268,7 +268,11 @@ static int hi3660_mbox_parse_kirin710(struct hi3660_mbox *mbox)
 	for_each_available_child_of_node_scoped(np, child) {
 		u32 index, src, dst, used;
 
-		if (!of_device_is_compatible(child, "HiIPCV230,tx-mailbox-fast") ||
+		bool fast = of_device_is_compatible(child, "HiIPCV230,tx-mailbox-fast");
+		bool hifi_reset = of_device_is_compatible(child, "HiIPCV230,mailbox-comm") &&
+			!of_property_read_u32(child, "index", &index) && index == 29;
+
+		if ((!fast && !hifi_reset) ||
 		    of_property_read_u32(child, "used", &used) || !used)
 			continue;
 		if (of_property_read_u32(child, "index", &index) ||
@@ -397,6 +401,54 @@ out:
 	return chan;
 }
 EXPORT_SYMBOL_GPL(kirin710_mbox_request_channel);
+
+/*
+ * The modem reset protocol uses a manual ACK carrying a two-word reply.
+ * The caller owns mailbox 16 or 29 exclusively and serializes these exchanges.
+ * Poll it synchronously so the reply is read before clearing its ACK.
+ */
+int kirin710_mbox_modem_reset(struct mbox_chan *chan, u32 request, u32 *reply, unsigned int timeout_ms)
+{
+	struct hi3660_mbox *mbox;
+	struct hi3660_chan_info *info;
+	void __iomem *base;
+	unsigned int state;
+	int ret;
+
+	if (!chan || chan->mbox->ops != &hi3660_mbox_ops ||
+	    ((unsigned long)chan->con_priv != 16 && (unsigned long)chan->con_priv != 29) ||
+	    !reply || !timeout_ms || timeout_ms > 5000)
+		return -EINVAL;
+	mbox = to_hi3660_mbox(chan->mbox);
+	info = &mbox->mchan[(unsigned long)chan->con_priv];
+	base = MBOX_BASE(mbox, (unsigned long)chan->con_priv);
+
+	/* After a timeout, consume the outstanding ACK before another send. */
+	ret = readl_poll_timeout(base + MBOX_MODE_REG, state,
+				 state & (MBOX_STATE_READY | MBOX_STATE_ACK),
+				 100, timeout_ms * 1000);
+	if (ret)
+		return ret;
+	if (state & MBOX_STATE_ACK)
+		writel(BIT(info->ack_irq), base + MBOX_ICLR_REG);
+
+	writel(~(BIT(info->dst_irq) | BIT(info->ack_irq)), base + MBOX_IMASK_REG);
+	writel(BIT(info->dst_irq), base + MBOX_DST_REG);
+	writel(0, base + MBOX_MODE_REG);
+	writel((unsigned long)chan->con_priv == 16 ? 0x00090300 : (32 << 8),
+	       base + MBOX_DATA_REG);
+	writel(request, base + MBOX_DATA_REG + 4);
+	writel(BIT(info->ack_irq), base + MBOX_SEND_REG);
+
+	ret = readl_poll_timeout(base + MBOX_MODE_REG, state,
+				 state & MBOX_STATE_ACK, 100, timeout_ms * 1000);
+	if (ret)
+		return ret;
+	*reply = readl(base + MBOX_DATA_REG + 4);
+	writel(BIT(info->ack_irq), base + MBOX_ICLR_REG);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(kirin710_mbox_modem_reset);
 
 struct mbox_chan *kirin710_mbox_request_clk_channel(struct mbox_client *client)
 {

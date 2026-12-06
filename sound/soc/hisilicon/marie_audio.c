@@ -7,6 +7,8 @@
  * Copyright (C) 2026 apkreader
  */
 
+#include <linux/mailbox/kirin710-hifi.h>
+#include <linux/skbuff.h>
 #include <linux/atomic.h>
 #include <linux/bitfield.h>
 #include <linux/delay.h>
@@ -1049,6 +1051,17 @@ static int marie_hifi_send_mail(struct marie_audio *ma, u32 mailcode,
 	return ret < 0 ? ret : 0;
 }
 
+int kirin710_hifi_send_vos(u32 code, const void *buf, u32 len)
+{
+	struct marie_audio *ma = smp_load_acquire(&g_marie_audio);
+
+	if (!ma)
+		return -ENODEV;
+	if (!buf || !len || len > MB_QUEUE_USABLE_SIZE - sizeof(struct hifi_mb_mail) - 4)
+		return -EMSGSIZE;
+	return marie_hifi_send_mail(ma, code, buf, len);
+}
+
 static void marie_hifi_sync_routes(struct marie_audio *ma)
 {
 	struct {
@@ -1122,17 +1135,32 @@ static void marie_hifi_drain_rx(struct marie_audio *ma)
 		struct hifi_mb_mail mail;
 		u32 msg_rear;
 		u8 body[64];
-		u32 copy_len;
+		u32 copy_len, available;
+		struct sk_buff *vos = NULL;
 
 		if (front >= MB_QUEUE_USABLE_SIZE || rear >= MB_QUEUE_USABLE_SIZE || front == rear)
 			break;
 
+		available = (front + MB_QUEUE_USABLE_SIZE - rear) % MB_QUEUE_USABLE_SIZE;
+		if (available < sizeof(mail))
+			break;
 		hifi_mb_ring_read(ring_base, MB_QUEUE_USABLE_SIZE, &rear, &mail, sizeof(mail));
-		if (mail.partition != MB_MSGHEAD_MAGIC || mail.msg_length > MB_QUEUE_USABLE_SIZE - sizeof(mail)) {
+		if (mail.partition != MB_MSGHEAD_MAGIC || mail.msg_length > available - sizeof(mail)) {
 			/* Resync corrupted queue */
 			WRITE_ONCE(head->rear, front / 4U);
 			dsb(sy);
 			break;
+		}
+
+		if (IS_ENABLED(CONFIG_HISI_BALONG_MODEM) &&
+		    (mail.mail_code == KIRIN710_VOS_RX_NORMAL ||
+		     mail.mail_code == KIRIN710_VOS_RX_URGENT)) {
+			vos = alloc_skb(mail.msg_length, GFP_ATOMIC);
+			if (vos) {
+				msg_rear = rear;
+				hifi_mb_ring_read(ring_base, MB_QUEUE_USABLE_SIZE, &msg_rear,
+						  skb_put(vos, mail.msg_length), mail.msg_length);
+			}
 		}
 
 		msg_rear = rear;
@@ -1145,6 +1173,14 @@ static void marie_hifi_drain_rx(struct marie_audio *ma)
 		WRITE_ONCE(head->rear_slice, marie_get_slice(ma));
 		dsb(sy);
 		atomic_inc(&ma->rx_mail_cnt);
+
+		if (IS_ENABLED(CONFIG_HISI_BALONG_MODEM) &&
+		    (mail.mail_code == KIRIN710_VOS_RX_NORMAL ||
+		     mail.mail_code == KIRIN710_VOS_RX_URGENT)) {
+			if (vos)
+				kirin710_vos_receive(vos, mail.mail_code);
+			continue;
+		}
 
 		if (copy_len >= sizeof(u16)) {
 			u16 rx_id = *(const u16 *)body;
@@ -2504,7 +2540,7 @@ static int marie_audio_probe(struct platform_device *pdev)
 		goto err_card;
 
 	platform_set_drvdata(pdev, ma);
-	g_marie_audio = ma;
+	smp_store_release(&g_marie_audio, ma);
 
 	marie_audio_kobj = kobject_create_and_add("marie_audio", kernel_kobj);
 	if (marie_audio_kobj) {
@@ -2538,6 +2574,7 @@ MODULE_DEVICE_TABLE(of, marie_audio_of_match);
 static struct platform_driver marie_audio_driver = {
 	.driver = {
 		.name = "marie-audio",
+		.suppress_bind_attrs = true,
 		.of_match_table = marie_audio_of_match,
 	},
 	.probe = marie_audio_probe,

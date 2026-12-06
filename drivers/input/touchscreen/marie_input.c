@@ -34,6 +34,7 @@
 #include <linux/platform_device.h>
 #include <linux/power_supply.h>
 #include <linux/reboot.h>
+#include <linux/regmap.h>
 #include <linux/slab.h>
 #include <linux/spi/spi.h>
 #include <linux/spmi.h>
@@ -235,7 +236,8 @@ static irqreturn_t marie_ponkey_irq_thread(int irq, void *data)
 
 	if (spmi_ext_register_readl(pk->sdev, PMIC_IRQ_STAT0_REG, &st0, 1) == 0 && st0)
 		spmi_ext_register_writel(pk->sdev, PMIC_IRQ_STAT0_REG, &st0, 1);
-	if (spmi_ext_register_readl(pk->sdev, PMIC_IRQ_STAT1_REG, &st1, 1) == 0 && st1)
+	if (!IS_ENABLED(CONFIG_HISI_SIM_HOTPLUG_SPMI) &&
+	    spmi_ext_register_readl(pk->sdev, PMIC_IRQ_STAT1_REG, &st1, 1) == 0 && st1)
 		spmi_ext_register_writel(pk->sdev, PMIC_IRQ_STAT1_REG, &st1, 1);
 
 	/* Report DOWN before UP if both arrived together */
@@ -256,6 +258,48 @@ static irqreturn_t marie_ponkey_irq_thread(int irq, void *data)
 
 	return IRQ_HANDLED;
 }
+
+#if IS_ENABLED(CONFIG_HISI_SIM_HOTPLUG_SPMI)
+/* The first PMIC IRQ bank is serviced by the power-key/VBUS handler. */
+static const struct regmap_irq marie_sim_irqs[] = {
+	REGMAP_IRQ_REG(11, 0, BIT(3)),
+	REGMAP_IRQ_REG(13, 0, BIT(5)),
+};
+
+static const struct regmap_irq_chip marie_sim_irq_chip = {
+	.name = "marie-sim",
+	.status_base = PMIC_IRQ_STAT1_REG,
+	.mask_base = PMIC_IRQ_MASK1_REG,
+	.ack_base = PMIC_IRQ_STAT1_REG,
+	.num_regs = 1,
+	.irqs = marie_sim_irqs,
+	.num_irqs = ARRAY_SIZE(marie_sim_irqs),
+};
+
+static int marie_register_sim_slots(struct marie_ponkey *pk)
+{
+	struct device *dev = &pk->sdev->dev;
+	struct regmap_irq_chip_data *irq_data;
+	struct regmap *map = dev_get_regmap(dev, NULL);
+	int ret;
+
+	if (!map)
+		return -ENODEV;
+	ret = devm_regmap_add_irq_chip_fwnode(dev, dev_fwnode(dev), map, pk->irq,
+			IRQF_TRIGGER_LOW | IRQF_SHARED | IRQF_NO_SUSPEND, 0,
+			&marie_sim_irq_chip, &irq_data);
+	if (ret)
+		return ret;
+	for_each_available_child_of_node_scoped(dev->of_node, child) {
+		if (!of_device_is_compatible(child, "hisilicon-sim-hotplug0") &&
+		    !of_device_is_compatible(child, "hisilicon-sim-hotplug1"))
+			continue;
+		if (!of_platform_device_create(child, NULL, dev))
+			return -ENODEV;
+	}
+	return 0;
+}
+#endif
 
 static void marie_ponkey_init_work(struct work_struct *work)
 {
@@ -308,7 +352,7 @@ static void marie_ponkey_init_work(struct work_struct *work)
 
 	pk->irq = gpiod_to_irq(pk->irq_gpiod);
 	ret = request_threaded_irq(pk->irq, NULL, marie_ponkey_irq_thread,
-				   IRQF_TRIGGER_LOW | IRQF_ONESHOT | IRQF_NO_SUSPEND,
+				   IRQF_TRIGGER_LOW | IRQF_ONESHOT | IRQF_NO_SUSPEND | IRQF_SHARED,
 				   "marie-ponkey", pk);
 	if (ret) {
 		pr_err("MARIE_PONKEY: request_threaded_irq(%d) failed: %d\n", pk->irq, ret);
@@ -316,6 +360,11 @@ static void marie_ponkey_init_work(struct work_struct *work)
 	}
 
 	enable_irq_wake(pk->irq);
+#if IS_ENABLED(CONFIG_HISI_SIM_HOTPLUG_SPMI)
+	ret = marie_register_sim_slots(pk);
+	if (ret)
+		dev_err(&pk->sdev->dev, "SIM interrupt registration failed: %d\n", ret);
+#endif
 	pr_info("MARIE_KEY: PMIC powerkey+VBUS IRQ registered (irq=%d, mask0=0x%02x)\n", pk->irq, mask0);
 }
 
