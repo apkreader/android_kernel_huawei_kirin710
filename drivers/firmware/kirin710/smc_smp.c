@@ -1202,7 +1202,10 @@ retry_with_filled_cmd:
 		if (cmd_ret.exit == SMC_EXIT_NORMAL) {
 			/* task pending exit */
 			tlogd("goto sleep, exit_reason=%lld\n", cmd_ret.exit);
-			wait_event(pe->wq, atomic_read(&pe->run));
+			if (in->cmd_id == GLOBAL_CMD_ID_SET_SERVE_CMD)
+				wait_event_idle(pe->wq, atomic_read(&pe->run));
+			else
+				wait_event(pe->wq, atomic_read(&pe->run));
 			atomic_set(&pe->run, 0);
 
 			if (is_cmd_working_done(cmd_index)) {
