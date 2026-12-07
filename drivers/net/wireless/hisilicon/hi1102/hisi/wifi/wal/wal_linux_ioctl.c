@@ -342,7 +342,7 @@ OAL_STATIC oal_int32  wal_ioctl_get_iwrange(
                 oal_int8                    *pc_extra);
 OAL_STATIC oal_int32  wal_ioctl_get_param(oal_net_device_stru *pst_net_dev, oal_iw_request_info_stru *pst_info, oal_void *p_iw, oal_int8 *pc_extra);
 OAL_STATIC oal_int32  wal_ioctl_set_param(oal_net_device_stru *pst_net_dev, oal_iw_request_info_stru *pst_info, oal_void *p_iw, oal_int8 *pc_extra);
-OAL_STATIC oal_int32  wal_ioctl_get_iwname(oal_net_device_stru *pst_net_dev, oal_iw_request_info_stru *pst_info, oal_int8* pc_name, oal_int8* pc_extra);
+OAL_STATIC oal_int32  wal_ioctl_get_iwname(oal_net_device_stru *pst_net_dev, oal_iw_request_info_stru *pst_info, oal_iwreq_data_union *wrqu, char *pc_extra);
 OAL_STATIC oal_int32  wal_ioctl_set_wme_params(oal_net_device_stru *pst_net_dev, oal_iw_request_info_stru *pst_info, oal_void *p_iw, oal_int8 *pc_extra);
 OAL_STATIC oal_int32  wal_ioctl_get_wme_params(oal_net_device_stru *pst_net_dev, oal_iw_request_info_stru *pst_info, oal_void *p_iw, oal_int8 *pc_extra);
 OAL_STATIC oal_int32  wal_ioctl_setcountry(oal_net_device_stru *pst_net_dev, oal_iw_request_info_stru *pst_info, oal_void *p_w, oal_int8 *pc_extra);
@@ -658,7 +658,7 @@ oal_ethtool_ops_stru g_st_wal_ethtool_ops = { 0 };
 OAL_STATIC OAL_CONST oal_iw_handler g_ast_iw_handlers[] =
 {
     OAL_PTR_NULL,                               /* SIOCSIWCOMMIT, */
-    (oal_iw_handler)wal_ioctl_get_iwname,       /* SIOCGIWNAME, */
+    wal_ioctl_get_iwname,       /* SIOCGIWNAME, */
     OAL_PTR_NULL,                               /* SIOCSIWNWID, */
     OAL_PTR_NULL,                               /* SIOCGIWNWID, */
     (oal_iw_handler)wal_ioctl_set_freq,         /* SIOCSIWFREQ, 设置频点/信道 */
@@ -9508,17 +9508,17 @@ OAL_STATIC oal_uint32  wal_hipriv_pcie_pm_level(oal_net_device_stru *pst_net_dev
 }
 
 
-OAL_STATIC oal_int32  wal_ioctl_get_iwname(oal_net_device_stru *pst_net_dev, oal_iw_request_info_stru *pst_info, oal_int8* pc_name, oal_int8* pc_extra)
+OAL_STATIC oal_int32  wal_ioctl_get_iwname(oal_net_device_stru *pst_net_dev, oal_iw_request_info_stru *pst_info, oal_iwreq_data_union *wrqu, char *pc_extra)
 {
     oal_int8    ac_iwname[] = "IEEE 802.11";
 
-    if ((OAL_PTR_NULL == pst_net_dev) || (OAL_PTR_NULL == pc_name))
+    if ((OAL_PTR_NULL == pst_net_dev) || (OAL_PTR_NULL == wrqu))
     {
-        OAM_ERROR_LOG2(0, OAM_SF_ANY, "{wal_ioctl_get_iwname::param null, pst_net_dev = %p, pc_name = %p.}", pst_net_dev, pc_name);
+        OAM_ERROR_LOG2(0, OAM_SF_ANY, "{wal_ioctl_get_iwname::param null, pst_net_dev = %p, wrqu = %p.}", pst_net_dev, wrqu);
         return -OAL_EINVAL;
     }
 
-    oal_memcopy(pc_name, ac_iwname, OAL_SIZEOF(ac_iwname));
+    oal_memcopy(wrqu->name, ac_iwname, OAL_SIZEOF(ac_iwname));
 
     return OAL_SUCC;
 }
