@@ -2504,6 +2504,22 @@ static u32 marie_powerhold_prot_off = 0xffff;
 static u32 marie_powerhold_prot_bit = 0xff;
 static struct sys_off_handler *marie_poweroff_handler;
 
+#define MARIE_SCLPMCUCTRL	0x510
+#define MARIE_LPMCU_NMI_IN	BIT(2)
+
+static int marie_sys_restart(struct sys_off_data *data)
+{
+	void __iomem *ctrl = marie_sysctrl_base + MARIE_SCLPMCUCTRL;
+	u32 val = readl(ctrl);
+
+	/* Stock Kirin firmware handles the saved PMIC boot reason on this pulse. */
+	writel(val | MARIE_LPMCU_NMI_IN, ctrl);
+	writel(val & ~MARIE_LPMCU_NMI_IN, ctrl);
+	readl(ctrl);
+	mdelay(1000);
+	return NOTIFY_DONE;
+}
+
 static int marie_sys_poweroff(struct sys_off_data *data)
 {
 	struct spmi_device *sdev = kirin710_pmic_get_sdev();
@@ -2589,6 +2605,15 @@ static void marie_poweroff_register(void)
 	if (np) {
 		marie_sysctrl_base = of_iomap(np, 0);
 		of_node_put(np);
+	}
+	if (marie_sysctrl_base) {
+		struct sys_off_handler *restart;
+
+		restart = register_sys_off_handler(SYS_OFF_MODE_RESTART, SYS_OFF_PRIO_HIGH,
+						   marie_sys_restart, NULL);
+		if (IS_ERR(restart))
+			pr_err("MARIE_REBOOT: cannot register LPMCU restart: %ld\n",
+			       PTR_ERR(restart));
 	}
 
 	marie_poweroff_handler = register_sys_off_handler(SYS_OFF_MODE_POWER_OFF,
