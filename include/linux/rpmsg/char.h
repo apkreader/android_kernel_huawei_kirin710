@@ -6,6 +6,8 @@
 #ifndef __RPMSG_CHRDEV_H__
 #define __RPMSG_CHRDEV_H__
 
+#include <linux/rpmsg.h>
+
 #if IS_ENABLED(CONFIG_RPMSG_CHAR)
 /**
  * rpmsg_chrdev_eptdev_create() - register char device based on an endpoint
@@ -18,6 +20,8 @@
  */
 int rpmsg_chrdev_eptdev_create(struct rpmsg_device *rpdev, struct device *parent,
 			       struct rpmsg_channel_info chinfo);
+int rpmsg_chrdev_eptdev_create_named(struct rpmsg_device *rpdev, struct device *parent,
+				     struct rpmsg_channel_info chinfo, const char *name);
 
 /**
  * rpmsg_chrdev_eptdev_destroy() - destroy created char device endpoint.

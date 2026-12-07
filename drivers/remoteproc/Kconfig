@@ -23,6 +23,16 @@ config REMOTEPROC_CDEV
 
 	  It's safe to say N if you don't want to use this interface.
 
+config KIRIN710_ISP
+	tristate "HiSilicon Kirin 710 image signal processor"
+	depends on ARCH_HISI && ARM64 && OF && PM && BLOCK && IOMMU_SUPPORT
+	depends on VIDEO_DEV && VIDEO_V4L2_SUBDEV_API
+	depends on RPMSG_VIRTIO && RPMSG_CHAR
+	select IOMMU_IO_PGTABLE_LPAE
+	depends on REGULATOR_KIRIN710_MEDIA && COMMON_CLK_KIRIN710_USB
+	help
+	  Manage the clocks and power domains needed by the Kirin 710 ISP.
+
 config IMX_REMOTEPROC
 	tristate "i.MX remoteproc support"
 	depends on ARCH_MXC

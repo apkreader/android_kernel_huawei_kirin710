@@ -15,6 +15,7 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
+#include <linux/of_irq.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
 #include <linux/slab.h>
@@ -44,6 +45,7 @@
 
 #define MBOX_STATE_IDLE			BIT(4)
 #define MBOX_STATE_READY		BIT(5)
+#define MBOX_STATE_DEST			BIT(6)
 #define MBOX_STATE_ACK			BIT(7)
 
 #define MBOX_MSG_LEN			8
@@ -52,6 +54,7 @@
  * struct hi3660_chan_info - Hi3660 mailbox channel information
  * @dst_irq:	Interrupt vector for remote processor
  * @ack_irq:	Interrupt vector for local processor
+ * @rx_irq:	Dedicated Linux IRQ for a receive-only mailbox, zero otherwise
  *
  * A channel can be used for TX or RX, it can trigger remote
  * processor interrupt to notify remote processor and can receive
@@ -60,6 +63,7 @@
 struct hi3660_chan_info {
 	unsigned int dst_irq;
 	unsigned int ack_irq;
+	int rx_irq;
 };
 
 /**
@@ -160,9 +164,42 @@ static int hi3660_mbox_acquire_channel(struct mbox_chan *chan)
 	return retry ? 0 : -ETIMEDOUT;
 }
 
+static irqreturn_t kirin710_mbox_receive(int irq, void *data)
+{
+	struct mbox_chan *chan = data;
+	unsigned long ch = (unsigned long)chan->con_priv;
+	struct hi3660_mbox *mbox = to_hi3660_mbox(chan->mbox);
+	void __iomem *base = MBOX_BASE(mbox, ch);
+	u32 local = BIT(mbox->mchan[ch].ack_irq);
+	u32 msg[MBOX_MSG_LEN], mode;
+	unsigned int i;
+
+	if (!(readl(base + MBOX_MODE_REG) & MBOX_STATE_DEST))
+		return IRQ_NONE;
+
+	for (i = 0; i < ARRAY_SIZE(msg); i++)
+		msg[i] = readl(base + MBOX_DATA_REG + i * sizeof(u32));
+	/* A manual acknowledgement carries an all-zero reply. */
+	for (i = 0; i < ARRAY_SIZE(msg); i++)
+		writel_relaxed(0, base + MBOX_DATA_REG + i * sizeof(u32));
+	writel(local, base + MBOX_ICLR_REG);
+	mode = readl(base + MBOX_MODE_REG);
+	if ((mode & MBOX_STATE_DEST) && !(mode & MBOX_AUTOMATIC_ACK))
+		writel(local, base + MBOX_SEND_REG);
+
+	mbox_chan_received_data(chan, msg);
+	return IRQ_HANDLED;
+}
+
 static int hi3660_mbox_startup(struct mbox_chan *chan)
 {
+	struct hi3660_mbox *mbox = to_hi3660_mbox(chan->mbox);
+	int irq = mbox->mchan[(unsigned long)chan->con_priv].rx_irq;
 	int ret;
+
+	if (irq)
+		return request_irq(irq, kirin710_mbox_receive, 0,
+				   dev_name(chan->cl->dev), chan);
 
 	ret = hi3660_mbox_unlock(chan);
 	if (ret)
@@ -175,6 +212,15 @@ static int hi3660_mbox_startup(struct mbox_chan *chan)
 	return 0;
 }
 
+static void hi3660_mbox_shutdown(struct mbox_chan *chan)
+{
+	struct hi3660_mbox *mbox = to_hi3660_mbox(chan->mbox);
+	int irq = mbox->mchan[(unsigned long)chan->con_priv].rx_irq;
+
+	if (irq)
+		free_irq(irq, chan);
+}
+
 static int hi3660_mbox_send_data(struct mbox_chan *chan, void *msg)
 {
 	unsigned long ch = (unsigned long)chan->con_priv;
@@ -185,6 +231,8 @@ static int hi3660_mbox_send_data(struct mbox_chan *chan, void *msg)
 	unsigned int i;
 	int ret;
 
+	if (mchan->rx_irq)
+		return -EOPNOTSUPP;
 	ret = hi3660_mbox_check_state(chan);
 	if (ret)
 		return ret;
@@ -219,6 +267,7 @@ static bool hi3660_mbox_last_tx_done(struct mbox_chan *chan)
 
 static const struct mbox_chan_ops hi3660_mbox_ops = {
 	.startup	= hi3660_mbox_startup,
+	.shutdown	= hi3660_mbox_shutdown,
 	.send_data	= hi3660_mbox_send_data,
 	.last_tx_done	= hi3660_mbox_last_tx_done,
 };
@@ -269,10 +318,11 @@ static int hi3660_mbox_parse_kirin710(struct hi3660_mbox *mbox)
 		u32 index, src, dst, used;
 
 		bool fast = of_device_is_compatible(child, "HiIPCV230,tx-mailbox-fast");
+		bool rx = of_device_is_compatible(child, "HiIPCV230,rx-mailbox-fast");
 		bool hifi_reset = of_device_is_compatible(child, "HiIPCV230,mailbox-comm") &&
 			!of_property_read_u32(child, "index", &index) && index == 29;
 
-		if ((!fast && !hifi_reset) ||
+		if ((!fast && !rx && !hifi_reset) ||
 		    of_property_read_u32(child, "used", &used) || !used)
 			continue;
 		if (of_property_read_u32(child, "index", &index) ||
@@ -282,8 +332,14 @@ static int hi3660_mbox_parse_kirin710(struct hi3660_mbox *mbox)
 		    src == dst)
 			return -EINVAL;
 
-		mbox->mchan[index].dst_irq = dst;
-		mbox->mchan[index].ack_irq = src;
+		if (rx) {
+			ret = of_irq_get(child, 0);
+			if (ret <= 0)
+				return ret ?: -EINVAL;
+			mbox->mchan[index].rx_irq = ret;
+		}
+		mbox->mchan[index].dst_irq = rx ? src : dst;
+		mbox->mchan[index].ack_irq = rx ? dst : src;
 	}
 
 	return 0;

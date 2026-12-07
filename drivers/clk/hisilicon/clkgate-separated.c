@@ -136,80 +136,81 @@ static void __init kirin710_register_passthrough(struct device_node *np,
 	}
 }
 
-#define KIRIN710_PPLL2_EN		0x000
-#define KIRIN710_PPLL2_DIS		0x004
-#define KIRIN710_PPLL2_ENABLE_VOTES	0x008
-#define KIRIN710_PPLL2_GT_EN		0x460
-#define KIRIN710_PPLL2_GT_DIS		0x464
-#define KIRIN710_PPLL2_GATE_VOTES	0x468
-#define KIRIN710_PPLL2_CTRL0		0x040
-#define KIRIN710_PPLL2_ENABLE_CPU	BIT(3)
-#define KIRIN710_PPLL2_GATE_CPU		BIT(18)
-#define KIRIN710_PPLL2_LOCKED		BIT(26)
+#define KIRIN710_PPLL_EN		0x000
+#define KIRIN710_PPLL_DIS		0x004
+#define KIRIN710_PPLL_ENABLE_VOTES	0x008
+#define KIRIN710_PPLL_GT_EN		0x460
+#define KIRIN710_PPLL_GT_DIS		0x464
+#define KIRIN710_PPLL_GATE_VOTES	0x468
+#define KIRIN710_PPLL_LOCKED		BIT(26)
 
-struct kirin710_ppll2 {
+struct kirin710_vote_pll {
 	struct clk_hw hw;
 	void __iomem *crg;
 	void __iomem *pmctrl;
+	u32 ctrl_offset;
+	u32 enable_mask;
+	u32 gate_mask;
 	bool owns_enable;
 	bool owns_gate;
 };
 
-static int kirin710_ppll2_prepare(struct clk_hw *hw)
+static int kirin710_vote_pll_prepare(struct clk_hw *hw)
 {
-	struct kirin710_ppll2 *pll = container_of(hw, struct kirin710_ppll2, hw);
+	struct kirin710_vote_pll *pll = container_of(hw, struct kirin710_vote_pll, hw);
 	u32 status;
 	int ret;
 
-	status = readl(pll->crg + KIRIN710_PPLL2_ENABLE_VOTES);
-	pll->owns_enable = !(status & KIRIN710_PPLL2_ENABLE_CPU);
+	status = readl(pll->crg + KIRIN710_PPLL_ENABLE_VOTES);
+	pll->owns_enable = !(status & pll->enable_mask);
 	if (pll->owns_enable)
-		writel(KIRIN710_PPLL2_ENABLE_CPU, pll->crg + KIRIN710_PPLL2_EN);
+		writel(pll->enable_mask, pll->crg + KIRIN710_PPLL_EN);
 
-	ret = readl_poll_timeout(pll->pmctrl + KIRIN710_PPLL2_CTRL0, status,
-				 status & KIRIN710_PPLL2_LOCKED, 2, 1000);
+	ret = readl_poll_timeout(pll->pmctrl + pll->ctrl_offset, status,
+				 status & KIRIN710_PPLL_LOCKED, 2, 1000);
 	if (ret) {
 		if (pll->owns_enable)
-			writel(KIRIN710_PPLL2_ENABLE_CPU, pll->crg + KIRIN710_PPLL2_DIS);
+			writel(pll->enable_mask, pll->crg + KIRIN710_PPLL_DIS);
 		return ret;
 	}
 
-	status = readl(pll->crg + KIRIN710_PPLL2_GATE_VOTES);
-	pll->owns_gate = !(status & KIRIN710_PPLL2_GATE_CPU);
+	status = readl(pll->crg + KIRIN710_PPLL_GATE_VOTES);
+	pll->owns_gate = !(status & pll->gate_mask);
 	if (pll->owns_gate)
-		writel(KIRIN710_PPLL2_GATE_CPU, pll->crg + KIRIN710_PPLL2_GT_EN);
+		writel(pll->gate_mask, pll->crg + KIRIN710_PPLL_GT_EN);
 
 	return 0;
 }
 
-static void kirin710_ppll2_unprepare(struct clk_hw *hw)
+static void kirin710_vote_pll_unprepare(struct clk_hw *hw)
 {
-	struct kirin710_ppll2 *pll = container_of(hw, struct kirin710_ppll2, hw);
+	struct kirin710_vote_pll *pll = container_of(hw, struct kirin710_vote_pll, hw);
 
 	if (pll->owns_gate)
-		writel(KIRIN710_PPLL2_GATE_CPU, pll->crg + KIRIN710_PPLL2_GT_DIS);
+		writel(pll->gate_mask, pll->crg + KIRIN710_PPLL_GT_DIS);
 	if (pll->owns_enable)
-		writel(KIRIN710_PPLL2_ENABLE_CPU, pll->crg + KIRIN710_PPLL2_DIS);
+		writel(pll->enable_mask, pll->crg + KIRIN710_PPLL_DIS);
 }
 
-static const struct clk_ops kirin710_ppll2_ops = {
-	.prepare = kirin710_ppll2_prepare,
-	.unprepare = kirin710_ppll2_unprepare,
+static const struct clk_ops kirin710_vote_pll_ops = {
+	.prepare = kirin710_vote_pll_prepare,
+	.unprepare = kirin710_vote_pll_unprepare,
 };
 
-static void __init kirin710_ppll2_setup(struct device_node *np,
-				       const char *name, const char *parent)
+static void __init kirin710_vote_pll_setup(struct device_node *np,
+				       const char *name, const char *parent, u32 ctrl_offset,
+				       u32 enable_mask, u32 gate_mask)
 {
 	struct clk_init_data init = {
 		.name = name,
-		.ops = &kirin710_ppll2_ops,
+		.ops = &kirin710_vote_pll_ops,
 		.flags = CLK_IGNORE_UNUSED,
 		.parent_names = &parent,
 		.num_parents = 1,
 	};
 	struct device_node *crg, *pmctrl;
 	struct resource crg_res, pmctrl_res;
-	struct kirin710_ppll2 *pll;
+	struct kirin710_vote_pll *pll;
 	int ret = -EINVAL;
 
 	pmctrl = of_get_parent(np);
@@ -217,8 +218,8 @@ static void __init kirin710_ppll2_setup(struct device_node *np,
 	if (crg && of_device_is_compatible(pmctrl, "hisilicon,clk-pmctrl") &&
 	    !of_address_to_resource(crg, 0, &crg_res) &&
 	    !of_address_to_resource(pmctrl, 0, &pmctrl_res) &&
-	    resource_size(&crg_res) >= KIRIN710_PPLL2_GATE_VOTES + sizeof(u32) &&
-	    resource_size(&pmctrl_res) >= KIRIN710_PPLL2_CTRL0 + sizeof(u32))
+	    resource_size(&crg_res) >= KIRIN710_PPLL_GATE_VOTES + sizeof(u32) &&
+	    resource_size(&pmctrl_res) >= ctrl_offset + sizeof(u32))
 		ret = 0;
 	of_node_put(crg);
 	of_node_put(pmctrl);
@@ -237,6 +238,9 @@ static void __init kirin710_ppll2_setup(struct device_node *np,
 		goto free_pll;
 	}
 
+	pll->ctrl_offset = ctrl_offset;
+	pll->enable_mask = enable_mask;
+	pll->gate_mask = gate_mask;
 	pll->hw.init = &init;
 	ret = clk_hw_register(NULL, &pll->hw);
 	if (ret)
@@ -253,7 +257,7 @@ free_pll:
 		iounmap(pll->crg);
 	kfree(pll);
 error:
-	pr_err("%pOF: failed to register PPLL2: %d\n", np, ret);
+	pr_err("%pOF: failed to register PLL: %d\n", np, ret);
 }
 
 static void __init kirin710_ppll_setup(struct device_node *np)
@@ -275,7 +279,9 @@ static void __init kirin710_ppll_setup(struct device_node *np)
 		/* Firmware leaves PPLL0 running. */
 		kirin710_register_passthrough(np, name, parent);
 	} else if (!strcmp(name, "clk_ap_ppll2") && enable[1] == 2 && disable[1] == 2) {
-		kirin710_ppll2_setup(np, name, parent);
+		kirin710_vote_pll_setup(np, name, parent, 0x040, BIT(3), BIT(18));
+	} else if (!strcmp(name, "clk_ap_ppll3") && enable[1] == 3 && disable[1] == 3) {
+		kirin710_vote_pll_setup(np, name, parent, 0x048, BIT(27), BIT(20));
 	}
 }
 CLK_OF_DECLARE(kirin710_ppll, "hisilicon,ppll-ctrl", kirin710_ppll_setup);
@@ -295,7 +301,8 @@ static void __init kirin710_gate_setup(struct device_node *np)
 	    of_property_read_string(np, "clock-output-names", &name))
 		return;
 
-	if (!strcmp(name, "clk_ufsio_ref") || !strcmp(name, "pclk_ao_gpio6"))
+	if (!strcmp(name, "clk_ufsio_ref") || !strcmp(name, "pclk_ao_gpio6") ||
+	    !strcmp(name, "clk_ppll0_media"))
 		parent_compatible = "hisilicon,clk-sctrl";
 	else if (!strcmp(name, "clk_usb2otg_ref") || !strcmp(name, "clk_usb2otg") ||
 		 !strcmp(name, "hclk_usb2otgfreq") || !strcmp(name, "pclk_wd0") ||
@@ -304,6 +311,10 @@ static void __init kirin710_gate_setup(struct device_node *np)
 		 !strcmp(name, "pclk_uart4") ||
 		 !strcmp(name, "clk_mdm2gps0") || !strcmp(name, "clk_mdm2gps1") ||
 		 !strcmp(name, "clk_mdm2gps2") ||
+		 !strcmp(name, "clk_isp_snclk0") || !strcmp(name, "clk_isp_snclk1") ||
+		 !strcmp(name, "clk_isp_snclk2") || !strcmp(name, "clk_media_tcxo") ||
+		 !strcmp(name, "clk_isp_i2c_media") || !strcmp(name, "clk_ppll2_media") ||
+		 !strcmp(name, "clk_ppll3_media") || !strcmp(name, "clk_ppll4_media") ||
 		 !strcmp(name, "peri_volt_hold"))
 		parent_compatible = "hisilicon,clk-crgctrl";
 	else
@@ -340,7 +351,9 @@ static void __init kirin710_gate_setup(struct device_node *np)
 		return;
 
 	clk = hisi_register_clkgate_sep(NULL, name, parent_name,
-				       CLK_SET_RATE_PARENT | CLK_IGNORE_UNUSED,
+				       CLK_SET_RATE_PARENT | CLK_IGNORE_UNUSED |
+				       ((!strcmp(name, "clk_ppll0_media") &&
+					 of_property_read_bool(np, "always_on")) ? CLK_IS_CRITICAL : 0),
 				       base + gate[0], __ffs(gate[1]), 0, NULL);
 	if (!IS_ERR(clk)) {
 		hw = __clk_get_hw(clk);
@@ -408,6 +421,12 @@ static void __init kirin710_mux_setup(struct device_node *np)
 		   of_property_read_bool(np, "hiword")) {
 		flags = CLK_MUX_HIWORD_MASK;
 		clk_flags = CLK_SET_RATE_PARENT;
+	} else if (((!strcmp(name, "clk_mux_ispsn0") && mux[1] == BIT(3)) ||
+		    (!strcmp(name, "clk_mux_ispsn1") && mux[1] == BIT(13)) ||
+		    (!strcmp(name, "clk_mux_ispsn2") && mux[1] == BIT(10))) &&
+		   of_property_read_bool(np, "hiword")) {
+		flags = CLK_MUX_HIWORD_MASK;
+		clk_flags = CLK_SET_RATE_PARENT;
 	} else if (!strcmp(name, "clkmux_gps_ref") && mux[1] == GENMASK(6, 5) &&
 		   of_property_read_bool(np, "hiword")) {
 		flags = CLK_MUX_HIWORD_MASK;
@@ -465,8 +484,14 @@ static void __init kirin710_div_setup(struct device_node *np)
 	} else if (!strcmp(name, "clk_sec_div") && div[1] == GENMASK(4, 0) &&
 		   range[0] == 32 && of_property_read_bool(np, "hiword")) {
 		flags = CLK_DIVIDER_HIWORD_MASK;
-	} else if (!strcmp(name, "clk_sdio_div") && div[1] == GENMASK(3, 0) &&
+	} else if (((!strcmp(name, "clk_sdio_div") && div[1] == GENMASK(3, 0)) ||
+		    (!strcmp(name, "clk_div_isp_i2c") && div[1] == GENMASK(10, 7))) &&
 		   range[0] == 16 && of_property_read_bool(np, "hiword")) {
+		flags = CLK_DIVIDER_HIWORD_MASK;
+	} else if (((!strcmp(name, "clk_div_ispsn0") && div[1] == GENMASK(1, 0)) ||
+		    (!strcmp(name, "clk_div_ispsn1") && div[1] == GENMASK(15, 14)) ||
+		    (!strcmp(name, "clk_div_ispsn2") && div[1] == GENMASK(12, 11))) &&
+		   range[0] == 4 && of_property_read_bool(np, "hiword")) {
 		flags = CLK_DIVIDER_HIWORD_MASK;
 	} else if (!strcmp(name, "clkdiv_uarth") && div[1] == GENMASK(15, 12) &&
 		   range[0] == 16 && of_property_read_bool(np, "hiword")) {
@@ -516,7 +541,9 @@ static void __init kirin710_hiword_gate_setup(struct device_node *np)
 		parent_compatible = "hisilicon,clk-pctrl";
 	else if (!strcmp(name, "autodiv_sysbus") || !strcmp(name, "clk_gt_sec") ||
 		 !strcmp(name, "clk_sdio_gt") || !strcmp(name, "clk_sdio_sys_gt") ||
-		 !strcmp(name, "gt_clk_320m_pll") || !strcmp(name, "clkgt_uarth"))
+		 !strcmp(name, "gt_clk_320m_pll") || !strcmp(name, "clkgt_uarth") ||
+		 !strcmp(name, "clk_ispsn_gt") || !strcmp(name, "clk_a53hpm_gt") ||
+		 !strcmp(name, "clk_gt_isp_i2c"))
 		parent_compatible = "hisilicon,clk-crgctrl";
 	else
 		return;

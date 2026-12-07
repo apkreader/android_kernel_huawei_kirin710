@@ -721,6 +721,73 @@ static void simpledrm_device_release_regulators(void *res)
 	}
 }
 
+static void marie_display_release_clk(void *data)
+{
+	clk_disable_unprepare(data);
+}
+
+static int marie_display_get_media_supply(struct simpledrm_device *sdev)
+{
+	struct device *dev = sdev->dev.dev;
+	struct device_node *fb __free(device_node) =
+		of_find_compatible_node(NULL, NULL, "hisilicon,hisifb");
+	struct device_node *dss __free(device_node) = NULL;
+	struct device_node *bus __free(device_node) = NULL;
+	struct clk *bus_clk;
+	static const char * const scanout_names[] = { "clk_edc0", "clk_ldi0" };
+	struct clk *scanout[ARRAY_SIZE(scanout_names)];
+	struct regulator *supply;
+	unsigned int i;
+	int ret;
+
+	/* Firmware DSS scans out via vivobus, which in turn holds media_subsys. */
+	if (!fb || !of_find_property(fb, "regulator_media_subsys-supply", NULL))
+		return 0;
+	dss = of_parse_phandle(fb, "regulator_dsssubsys-supply", 0);
+	bus = of_parse_phandle(dss, "dsssubsys-supply", 0);
+	if (!bus)
+		return -ENODEV;
+	/* The bootloader is scanning out while the MEDIA1 clocks are registering. */
+	bus_clk = of_clk_get(bus, 0);
+	if (IS_ERR(bus_clk))
+		return PTR_ERR(bus_clk);
+	ret = clk_get_rate(bus_clk) ? 0 : -EPROBE_DEFER;
+	clk_put(bus_clk);
+	if (ret)
+		return ret;
+	for (i = 0; i < ARRAY_SIZE(scanout); i++) {
+		scanout[i] = devm_get_clk_from_child(dev, fb, scanout_names[i]);
+		if (IS_ERR(scanout[i]))
+			return dev_err_probe(dev, PTR_ERR(scanout[i]), "getting %s\n", scanout_names[i]);
+	}
+	sdev->regulators = drmm_kzalloc(&sdev->dev, sizeof(*sdev->regulators),
+					GFP_KERNEL);
+	if (!sdev->regulators)
+		return -ENOMEM;
+	supply = of_regulator_get_optional(dev, dss, "dsssubsys");
+	if (IS_ERR(supply))
+		return dev_err_probe(dev, PTR_ERR(supply), "getting display media supply\n");
+	ret = regulator_enable(supply);
+	if (ret) {
+		regulator_put(supply);
+		return dev_err_probe(dev, ret, "enabling display media supply\n");
+	}
+	sdev->regulators[0] = supply;
+	sdev->regulator_count = 1;
+	ret = devm_add_action_or_reset(dev, simpledrm_device_release_regulators, sdev);
+	if (ret)
+		return ret;
+	for (i = 0; i < ARRAY_SIZE(scanout); i++) {
+		ret = clk_prepare_enable(scanout[i]);
+		if (ret)
+			return dev_err_probe(dev, ret, "enabling %s\n", scanout_names[i]);
+		ret = devm_add_action_or_reset(dev, marie_display_release_clk, scanout[i]);
+		if (ret)
+			return ret;
+	}
+	return 0;
+}
+
 static int simpledrm_device_init_regulators(struct simpledrm_device *sdev)
 {
 	struct drm_device *dev = &sdev->dev;
@@ -732,6 +799,9 @@ static int simpledrm_device_init_regulators(struct simpledrm_device *sdev)
 	unsigned int count = 0, i = 0;
 	int ret;
 
+	if (IS_REACHABLE(CONFIG_REGULATOR_KIRIN710_MEDIA) && dev_get_platdata(&pdev->dev) &&
+	    of_machine_is_compatible("hisilicon,kirin710"))
+		return marie_display_get_media_supply(sdev);
 	if (dev_get_platdata(&pdev->dev) || !of_node)
 		return 0;
 

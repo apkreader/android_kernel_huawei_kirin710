@@ -151,8 +151,15 @@ static void kirin710_dvfs_remove_provider(void *node)
 	of_node_put(node);
 }
 
+enum kirin710_vote_mode {
+	KIRIN710_FIXED_RATE,
+	KIRIN710_PARENT_RATE,
+	KIRIN710_THERMAL_RATE,
+};
+
 static int kirin710_dvfs_register(struct kirin710_dvfs *dvfs, const char *vote_name,
-				 const char *clock_name, u32 request_mask, bool rate_control)
+				 const char *clock_name, u32 request_mask,
+				 enum kirin710_vote_mode mode)
 {
 	struct device *dev = dvfs->dev;
 	struct device_node *vote, *clock;
@@ -191,7 +198,7 @@ static int kirin710_dvfs_register(struct kirin710_dvfs *dvfs, const char *vote_n
 	    of_property_read_string(clock, "clock-friend-names", &parent))
 		goto put_clock;
 
-	if (rate_control) {
+	if (mode == KIRIN710_THERMAL_RATE) {
 		if (!freq || volt[0] > volt[1] ||
 		    !of_property_read_bool(clock, "low_temperature_property") ||
 		    of_property_read_u32(clock, "hisilicon,low-temperature-freq", &cap) ||
@@ -204,6 +211,8 @@ static int kirin710_dvfs_register(struct kirin710_dvfs *dvfs, const char *vote_n
 		if (freq)
 			goto put_clock;
 		init.ops = &kirin710_usb_ops;
+		if (mode == KIRIN710_PARENT_RATE)
+			init.flags = CLK_SET_RATE_PARENT;
 	}
 
 	ret = -ENOMEM;
@@ -228,7 +237,7 @@ static int kirin710_dvfs_register(struct kirin710_dvfs *dvfs, const char *vote_n
 		goto put_clock;
 
 	/* The stock secure-power device has a name lookup and no clocks property. */
-	if (rate_control) {
+	if (mode == KIRIN710_THERMAL_RATE) {
 		ret = devm_clk_hw_register_clkdev(dev, &clk->hw, init.name, NULL);
 		if (ret)
 			goto put_clock;
@@ -488,19 +497,88 @@ void marie_register_gpu_power_deferred(void)
 
 EXPORT_SYMBOL_GPL(marie_register_gpu_power_deferred);
 
-int kirin710_xfreq_send_mhz(u32 cmd0, u32 mhz)
+static int kirin710_clk_send(struct kirin710_dvfs *dvfs, u32 cmd, u32 arg)
 {
-	u32 msg[8] = { cmd0, mhz };
+	u32 msg[8] = { cmd, arg };
 	int ret;
 
-	if (!marie_saved_dvfs || !marie_saved_dvfs->channel)
+	if (!dvfs || !dvfs->channel)
 		return -EPROBE_DEFER;
 	mutex_lock(&kirin710_xfreq_lock);
-	ret = mbox_send_message(marie_saved_dvfs->channel, msg);
+	ret = mbox_send_message(dvfs->channel, msg);
 	mutex_unlock(&kirin710_xfreq_lock);
 	return ret < 0 ? ret : 0;
 }
+
+int kirin710_xfreq_send_mhz(u32 cmd0, u32 mhz)
+{
+	return kirin710_clk_send(marie_saved_dvfs, cmd0, mhz);
+}
 EXPORT_SYMBOL_GPL(kirin710_xfreq_send_mhz);
+
+struct kirin710_bus_vote {
+	struct clk_hw hw;
+	struct kirin710_dvfs *dvfs;
+	u32 enable[2], disable[2];
+};
+
+static int kirin710_bus_prepare(struct clk_hw *hw)
+{
+	struct kirin710_bus_vote *v = container_of(hw, struct kirin710_bus_vote, hw);
+	struct clk_hw *parent = clk_hw_get_parent(hw);
+
+	if (!parent || !clk_hw_get_rate(parent))
+		return -EPROBE_DEFER;
+	return kirin710_clk_send(v->dvfs, v->enable[0], v->enable[1]);
+}
+
+static void kirin710_bus_unprepare(struct clk_hw *hw)
+{
+	struct kirin710_bus_vote *v = container_of(hw, struct kirin710_bus_vote, hw);
+	int ret;
+
+	ret = kirin710_clk_send(v->dvfs, v->disable[0], v->disable[1]);
+	if (ret)
+		dev_warn(v->dvfs->dev, "failed to release vivobus clock: %d\n", ret);
+}
+
+static const struct clk_ops kirin710_bus_vote_ops = {
+	.prepare = kirin710_bus_prepare,
+	.unprepare = kirin710_bus_unprepare,
+};
+
+static int kirin710_register_vivobus_vote(struct kirin710_dvfs *dvfs)
+{
+	struct device *dev = dvfs->dev;
+	struct device_node *np __free(device_node) = of_find_node_by_name(NULL, "clk_vivobus");
+	struct clk_init_data init = { .ops = &kirin710_bus_vote_ops,
+				      .flags = CLK_SET_RATE_PARENT };
+	struct kirin710_bus_vote *vote;
+	const char *parent;
+	int ret;
+
+	if (!np || !of_device_is_compatible(np, "hisilicon,interactive-clk"))
+		return -ENOENT;
+	vote = devm_kzalloc(dev, sizeof(*vote), GFP_KERNEL);
+	if (!vote)
+		return -ENOMEM;
+	parent = of_clk_get_parent_name(np, 0);
+	if (!parent || of_property_read_string(np, "clock-output-names", &init.name) ||
+	    of_property_read_u32_array(np, "hisilicon,ipc-lpm3-cmd-en", vote->enable, 2) ||
+	    of_property_read_u32_array(np, "hisilicon,ipc-lpm3-cmd-dis", vote->disable, 2))
+		return -EINVAL;
+	init.parent_names = &parent;
+	init.num_parents = 1;
+	vote->hw.init = &init;
+	vote->dvfs = dvfs;
+	ret = devm_clk_hw_register(dev, &vote->hw);
+	if (ret)
+		return ret;
+	ret = of_clk_add_hw_provider(np, of_clk_hw_simple_get, &vote->hw);
+	if (ret)
+		return ret;
+	return devm_add_action_or_reset(dev, kirin710_dvfs_remove_provider, of_node_get(np));
+}
 
 int kirin710_ip_reg_send(u32 cmd0, u32 cmd1)
 {
@@ -560,7 +638,7 @@ static int kirin710_dvfs_probe(struct platform_device *pdev)
 		return ret;
 
 	ret = kirin710_dvfs_register(dvfs, "pvp_usb2otg", "hclk_usb2otg",
-				     GENMASK(13, 12), false);
+				     GENMASK(13, 12), KIRIN710_FIXED_RATE);
 	if (ret)
 		return ret;
 
@@ -568,7 +646,7 @@ static int kirin710_dvfs_probe(struct platform_device *pdev)
 	group = devres_open_group(dev, NULL, GFP_KERNEL);
 	if (group) {
 		ret = kirin710_dvfs_register(dvfs, "pvp_secs", "clk_secs",
-					     GENMASK(17, 16), true);
+					     GENMASK(17, 16), KIRIN710_THERMAL_RATE);
 		if (ret)
 			devres_release_group(dev, group);
 		else
@@ -580,6 +658,25 @@ static int kirin710_dvfs_probe(struct platform_device *pdev)
 		dev_warn(dev, "could not register the secure processor clock: %d\n", ret);
 
 	marie_saved_dvfs = dvfs;
+	ret = kirin710_register_vivobus_vote(dvfs);
+	if (ret && ret != -ENOENT)
+		dev_warn(dev, "could not register vivobus clock: %d\n", ret);
+	group = devres_open_group(dev, NULL, GFP_KERNEL);
+	if (group) {
+		ret = kirin710_dvfs_register(dvfs, "pvp_ispcpu", "clk_ispcpu",
+					     GENMASK(7, 6), KIRIN710_PARENT_RATE);
+		if (!ret)
+			ret = kirin710_dvfs_register(dvfs, "pvp_ispfunc", "clk_ispfunc",
+						     GENMASK(9, 8), KIRIN710_PARENT_RATE);
+		if (ret)
+			devres_release_group(dev, group);
+		else
+			devres_remove_group(dev, group);
+	} else {
+		ret = -ENOMEM;
+	}
+	if (ret && ret != -ENOENT)
+		dev_warn(dev, "could not register ISP voltage votes: %d\n", ret);
 	return 0;
 }
 

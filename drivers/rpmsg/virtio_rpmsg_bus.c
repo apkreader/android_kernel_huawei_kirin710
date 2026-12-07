@@ -20,6 +20,8 @@
 #include <linux/rpmsg.h>
 #include <linux/rpmsg/byteorder.h>
 #include <linux/rpmsg/ns.h>
+#include <linux/rpmsg/virtio-pool.h>
+#include <linux/pci_ids.h>
 #include <linux/scatterlist.h>
 #include <linux/slab.h>
 #include <linux/sched.h>
@@ -61,6 +63,7 @@ struct virtproc_info {
 	unsigned int buf_size;
 	int last_sbuf;
 	dma_addr_t bufs_dma;
+	const struct virtio_rpmsg_pool *pool;
 	struct mutex tx_lock;
 	struct idr endpoints;
 	struct mutex endpoints_lock;
@@ -173,7 +176,7 @@ static const struct rpmsg_endpoint_ops virtio_endpoint_ops = {
  * location (in vmalloc or in kernel).
  */
 static void
-rpmsg_sg_init(struct scatterlist *sg, void *cpu_addr, unsigned int len)
+rpmsg_sg_init(struct virtproc_info *vrp, struct scatterlist *sg, void *cpu_addr, unsigned int len)
 {
 	if (is_vmalloc_addr(cpu_addr)) {
 		sg_init_table(sg, 1);
@@ -182,6 +185,10 @@ rpmsg_sg_init(struct scatterlist *sg, void *cpu_addr, unsigned int len)
 	} else {
 		WARN_ON(!virt_addr_valid(cpu_addr));
 		sg_init_one(sg, cpu_addr, len);
+	}
+	if (vrp->pool) {
+		sg_dma_address(sg) = vrp->pool->remote_addr + (cpu_addr - vrp->rbufs);
+		sg_dma_len(sg) = len;
 	}
 }
 
@@ -625,7 +632,7 @@ static int rpmsg_send_offchannel_raw(struct rpmsg_device *rpdev,
 			 msg, sizeof(*msg) + len, true);
 #endif
 
-	rpmsg_sg_init(&sg, msg, sizeof(*msg) + len);
+	rpmsg_sg_init(vrp, &sg, msg, sizeof(*msg) + len);
 
 	mutex_lock(&vrp->tx_lock);
 
@@ -762,7 +769,7 @@ static int rpmsg_recv_single(struct virtproc_info *vrp, struct device *dev,
 		dev_warn_ratelimited(dev, "msg received with no recipient\n");
 
 	/* publish the real size of the buffer */
-	rpmsg_sg_init(&sg, msg, vrp->buf_size);
+	rpmsg_sg_init(vrp, &sg, msg, vrp->buf_size);
 
 	/* add the buffer back to the remote processor's virtqueue */
 	err = virtqueue_add_inbuf(vrp->rvq, &sg, 1, msg, GFP_KERNEL);
@@ -915,9 +922,24 @@ static int rpmsg_probe(struct virtio_device *vdev)
 	total_buf_space = vrp->num_bufs * vrp->buf_size;
 
 	/* allocate coherent memory for the buffers */
-	bufs_va = dma_alloc_coherent(vdev->dev.parent,
-				     total_buf_space, &vrp->bufs_dma,
-				     GFP_KERNEL);
+	if (vdev->id.vendor == PCI_VENDOR_ID_HUAWEI)
+		vrp->pool = dev_get_platdata(&vdev->dev);
+	if (vrp->pool) {
+		if (!vrp->pool->va || total_buf_space > vrp->pool->size) {
+			err = -EINVAL;
+			goto vqs_del;
+		}
+		err = virtqueue_set_dma_premapped(vrp->rvq);
+		if (!err)
+			err = virtqueue_set_dma_premapped(vrp->svq);
+		if (err)
+			goto vqs_del;
+		bufs_va = vrp->pool->va;
+		vrp->bufs_dma = vrp->pool->remote_addr;
+	} else {
+		bufs_va = dma_alloc_coherent(vdev->dev.parent, total_buf_space,
+					     &vrp->bufs_dma, GFP_KERNEL);
+	}
 	if (!bufs_va) {
 		err = -ENOMEM;
 		goto vqs_del;
@@ -937,7 +959,7 @@ static int rpmsg_probe(struct virtio_device *vdev)
 		struct scatterlist sg;
 		void *cpu_addr = vrp->rbufs + i * vrp->buf_size;
 
-		rpmsg_sg_init(&sg, cpu_addr, vrp->buf_size);
+		rpmsg_sg_init(vrp, &sg, cpu_addr, vrp->buf_size);
 
 		err = virtqueue_add_inbuf(vrp->rvq, &sg, 1, cpu_addr,
 					  GFP_KERNEL);
@@ -1004,8 +1026,8 @@ static int rpmsg_probe(struct virtio_device *vdev)
 free_ctrldev:
 	rpmsg_virtio_del_ctrl_dev(rpdev_ctrl);
 free_coherent:
-	dma_free_coherent(vdev->dev.parent, total_buf_space,
-			  bufs_va, vrp->bufs_dma);
+	if (!vrp->pool)
+		dma_free_coherent(vdev->dev.parent, total_buf_space, bufs_va, vrp->bufs_dma);
 vqs_del:
 	vdev->config->del_vqs(vrp->vdev);
 free_vrp:
@@ -1036,8 +1058,8 @@ static void rpmsg_remove(struct virtio_device *vdev)
 
 	vdev->config->del_vqs(vrp->vdev);
 
-	dma_free_coherent(vdev->dev.parent, total_buf_space,
-			  vrp->rbufs, vrp->bufs_dma);
+	if (!vrp->pool)
+		dma_free_coherent(vdev->dev.parent, total_buf_space, vrp->rbufs, vrp->bufs_dma);
 
 	kfree(vrp);
 }

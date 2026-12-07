@@ -9,6 +9,7 @@
 #include <linux/of_address.h>
 #include <linux/regmap.h>
 #include <linux/regulator/driver.h>
+#include <linux/regulator/machine.h>
 #include <linux/regulator/of_regulator.h>
 #include <linux/slab.h>
 #include <linux/spmi.h>
@@ -317,6 +318,7 @@ static int kirin710_register_supply(struct spmi_device *sdev, struct regmap *map
 {
 	struct device *dev = &sdev->dev;
 	struct regulator_config config = { .dev = dev };
+	struct regulator_init_data *init;
 	struct regulator_desc *desc;
 	u32 ctrl[3], vset[2], count;
 	unsigned int *table;
@@ -368,15 +370,67 @@ static int kirin710_register_supply(struct spmi_device *sdev, struct regmap *map
 
 	config.regmap = map;
 	config.of_node = node;
-	config.init_data = of_get_regulator_init_data(dev, node, desc);
-	if (!config.init_data) {
+	init = of_get_regulator_init_data(dev, node, desc);
+	if (!init) {
 		ret = -ENOMEM;
 		goto put_node;
 	}
+	/*
+	 * simple-framebuffer inherits the panel without regulator votes, and
+	 * firmware also uses BUCK2. Preserve their boot-time voltage floor.
+	 */
+	if (!strcmp(name, "ldo17") || !strcmp(name, "buck2")) {
+		unsigned int enabled, selector;
+
+		ret = regmap_read(map, desc->enable_reg, &enabled);
+		if (ret)
+			goto put_node;
+		if (enabled & desc->enable_mask) {
+			ret = regmap_read(map, desc->vsel_reg, &selector);
+			if (ret)
+				goto put_node;
+			selector = (selector & desc->vsel_mask) >> __ffs(desc->vsel_mask);
+			if (selector >= count) {
+				ret = -EINVAL;
+				goto put_node;
+			}
+			init->constraints.always_on = true;
+			init->constraints.min_uV =
+				max_t(int, init->constraints.min_uV, table[selector]);
+		}
+	}
+	config.init_data = init;
 	ret = PTR_ERR_OR_ZERO(devm_regulator_register(dev, desc, &config));
 put_node:
 	of_node_put(node);
 	return ret;
+}
+
+static void kirin710_register_marie_camera_ldos(struct spmi_device *sdev,
+					       struct regmap *map)
+{
+	static const char * const camera_ldos[] = {
+		"buck2", "ldo13", "ldo17", "ldo19", "ldo20", "ldo21", "ldo22", "ldo25", "ldo32",
+	};
+	struct device_node *sensor;
+
+	sensor = of_find_node_by_path("/camera_module/huawei_imx582MAR");
+	if (!sensor)
+		return;
+	of_node_put(sensor);
+
+	for_each_available_child_of_node_scoped(sdev->dev.of_node, node) {
+		const char *name;
+		int ret;
+
+		if (of_property_read_string(node, "regulator-name", &name) ||
+		    match_string(camera_ldos, ARRAY_SIZE(camera_ldos), name) < 0)
+			continue;
+		ret = kirin710_register_supply(sdev, map, of_node_get(node), name);
+		if (ret)
+			dev_warn(&sdev->dev, "failed to register camera supply %s: %d\n",
+				 name, ret);
+	}
 }
 
 static int kirin710_ufs_regulator_probe(struct spmi_device *sdev)
@@ -418,6 +472,7 @@ static int kirin710_ufs_regulator_probe(struct spmi_device *sdev)
 		clk_ret = kirin710_register_pmu32kb(sdev);
 		if (clk_ret && clk_ret != -ENOENT)
 			dev_warn(dev, "failed to register clk_pmu32kb: %d\n", clk_ret);
+		kirin710_register_marie_camera_ldos(sdev, map);
 	}
 
 	return 0;

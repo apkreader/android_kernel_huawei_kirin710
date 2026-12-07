@@ -274,7 +274,16 @@ static arm_lpae_iopte arm_lpae_prot_to_pte(struct arm_lpae_io_pgtable *data,
 		else
 			pte |= ARM_LPAE_PTE_MEMATTR_NC;
 	} else {
-		if (prot & IOMMU_MMIO)
+		if (data->iop.cfg.quirks & IO_PGTABLE_QUIRK_HISP120) {
+			/* The A7 firmware programs MAIR before using this table. */
+			unsigned int index = 5;
+
+			if (prot & IOMMU_MMIO)
+				index = 6;
+			else if (prot & IOMMU_CACHE)
+				index = 4;
+			pte |= index << ARM_LPAE_PTE_ATTRINDX_SHIFT;
+		} else if (prot & IOMMU_MMIO)
 			pte |= (ARM_LPAE_MAIR_ATTR_IDX_DEV
 				<< ARM_LPAE_PTE_ATTRINDX_SHIFT);
 		else if (prot & IOMMU_CACHE)
@@ -288,7 +297,8 @@ static arm_lpae_iopte arm_lpae_prot_to_pte(struct arm_lpae_io_pgtable *data,
 	 * "outside the GPU" (i.e. either the Inner or System domain in CPU
 	 * terms, depending on coherency).
 	 */
-	if (prot & IOMMU_CACHE && data->iop.fmt != ARM_MALI_LPAE)
+	if ((data->iop.cfg.quirks & IO_PGTABLE_QUIRK_HISP120) ||
+	    (prot & IOMMU_CACHE && data->iop.fmt != ARM_MALI_LPAE))
 		pte |= ARM_LPAE_PTE_SH_IS;
 	else
 		pte |= ARM_LPAE_PTE_SH_OS;
@@ -730,6 +740,7 @@ int arm_lpae_init_pgtable_s1(struct io_pgtable_cfg *cfg,
 	bool tg1;
 
 	if (cfg->quirks & ~(IO_PGTABLE_QUIRK_ARM_NS |
+			    IO_PGTABLE_QUIRK_HISP120 |
 			    IO_PGTABLE_QUIRK_ARM_TTBR1 |
 			    IO_PGTABLE_QUIRK_ARM_OUTER_WBWA |
 			    IO_PGTABLE_QUIRK_ARM_HD |
@@ -807,6 +818,10 @@ int arm_lpae_init_pgtable_s1(struct io_pgtable_cfg *cfg,
 	      (ARM_LPAE_MAIR_ATTR_INC_OWBRWA
 	       << ARM_LPAE_MAIR_ATTR_SHIFT(ARM_LPAE_MAIR_ATTR_IDX_INC_OCACHE));
 
+	if (cfg->quirks & IO_PGTABLE_QUIRK_HISP120)
+		reg |= ((u64)ARM_LPAE_MAIR_ATTR_WBRWA << ARM_LPAE_MAIR_ATTR_SHIFT(4)) |
+		       ((u64)ARM_LPAE_MAIR_ATTR_NC << ARM_LPAE_MAIR_ATTR_SHIFT(5)) |
+		       ((u64)ARM_LPAE_MAIR_ATTR_DEVICE << ARM_LPAE_MAIR_ATTR_SHIFT(6));
 	cfg->arm_lpae_s1_cfg.mair = reg;
 	return 0;
 }

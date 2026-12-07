@@ -19,3 +19,4 @@ obj-$(CONFIG_RESET_HISI)	+= reset.o
 obj-$(CONFIG_STUB_CLK_HI6220)	+= clk-hi6220-stub.o
 obj-$(CONFIG_STUB_CLK_HI3660)	+= clk-hi3660-stub.o
 obj-$(CONFIG_COMMON_CLK_KIRIN710_USB) += clk-kirin710-usb.o
+obj-$(CONFIG_REGULATOR_KIRIN710_MEDIA) += clk-kirin710-media1.o

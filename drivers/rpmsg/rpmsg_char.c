@@ -26,7 +26,7 @@
 #include <linux/uaccess.h>
 #include <uapi/linux/rpmsg.h>
 
-#include "rpmsg_char.h"
+#include <linux/rpmsg/char.h>
 #include "rpmsg_internal.h"
 
 #define RPMSG_DEV_MAX	(MINORMASK + 1)
@@ -440,7 +440,8 @@ static struct rpmsg_eptdev *rpmsg_chrdev_eptdev_alloc(struct rpmsg_device *rpdev
 	return eptdev;
 }
 
-static int rpmsg_chrdev_eptdev_add(struct rpmsg_eptdev *eptdev, struct rpmsg_channel_info chinfo)
+static int rpmsg_chrdev_eptdev_add(struct rpmsg_eptdev *eptdev, struct rpmsg_channel_info chinfo,
+				   const char *name)
 {
 	struct device *dev = &eptdev->dev;
 	int ret;
@@ -456,7 +457,12 @@ static int rpmsg_chrdev_eptdev_add(struct rpmsg_eptdev *eptdev, struct rpmsg_cha
 	if (ret < 0)
 		goto free_minor_ida;
 	dev->id = ret;
-	dev_set_name(dev, "rpmsg%d", ret);
+	if (name)
+		ret = dev_set_name(dev, "%s", name);
+	else
+		ret = dev_set_name(dev, "rpmsg%d", dev->id);
+	if (ret)
+		goto free_ept_ida;
 
 	ret = cdev_device_add(&eptdev->cdev, &eptdev->dev);
 	if (ret)
@@ -478,8 +484,8 @@ free_eptdev:
 	return ret;
 }
 
-int rpmsg_chrdev_eptdev_create(struct rpmsg_device *rpdev, struct device *parent,
-			       struct rpmsg_channel_info chinfo)
+int rpmsg_chrdev_eptdev_create_named(struct rpmsg_device *rpdev, struct device *parent,
+				     struct rpmsg_channel_info chinfo, const char *name)
 {
 	struct rpmsg_eptdev *eptdev;
 
@@ -487,7 +493,14 @@ int rpmsg_chrdev_eptdev_create(struct rpmsg_device *rpdev, struct device *parent
 	if (IS_ERR(eptdev))
 		return PTR_ERR(eptdev);
 
-	return rpmsg_chrdev_eptdev_add(eptdev, chinfo);
+	return rpmsg_chrdev_eptdev_add(eptdev, chinfo, name);
+}
+EXPORT_SYMBOL_GPL(rpmsg_chrdev_eptdev_create_named);
+
+int rpmsg_chrdev_eptdev_create(struct rpmsg_device *rpdev, struct device *parent,
+			       struct rpmsg_channel_info chinfo)
+{
+	return rpmsg_chrdev_eptdev_create_named(rpdev, parent, chinfo, NULL);
 }
 EXPORT_SYMBOL(rpmsg_chrdev_eptdev_create);
 
@@ -509,7 +522,7 @@ static int rpmsg_chrdev_probe(struct rpmsg_device *rpdev)
 	/* Set the default_ept to the rpmsg device endpoint */
 	eptdev->default_ept = rpdev->ept;
 
-	ret = rpmsg_chrdev_eptdev_add(eptdev, chinfo);
+	ret = rpmsg_chrdev_eptdev_add(eptdev, chinfo, NULL);
 
 	if (ret)
 		return ret;
