@@ -639,7 +639,7 @@ VOS_UINT32 VOS_FixedQueueRead( VOS_UINT32 ulQueueID,
     VOS_ULONG           ulLockLevel;
     VOS_UINT_PTR        TempValue;
 
-    if( VOS_OK != VOS_SmP( vos_QueueCtrlBlcok[ulQueueID].Sem_ID,
+    if( VOS_OK != VOS_SmPendEvent( vos_QueueCtrlBlcok[ulQueueID].Sem_ID,
         ulTimeOutInMillSec ) )
     {
         Print1("%s", "# msgQReceive error.\r\n");

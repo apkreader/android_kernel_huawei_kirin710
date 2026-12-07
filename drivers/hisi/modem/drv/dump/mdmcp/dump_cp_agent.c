@@ -45,6 +45,7 @@
  * POSSIBILITY OF SUCH DAMAGE.
  *
  */
+#include <linux/completion.h>
 #include <linux/delay.h>
 #include <linux/errno.h>
 #include <linux/slab.h>
@@ -82,7 +83,7 @@
 #include "dump_sec_mem.h"
 #undef	THIS_MODU
 #define THIS_MODU mod_dump
-struct semaphore g_cp_agent_sem;
+static DECLARE_COMPLETION(cp_exception);
 u32 g_rdr_mod_id = 0;
 
 
@@ -114,7 +115,7 @@ void dump_cp_agent_handle(u32 param)
 
     g_rdr_mod_id = RDR_MODEM_CP_DRV_MOD_ID;
 
-    up(&g_cp_agent_sem);
+    complete(&cp_exception);
 
     return;
 }
@@ -155,7 +156,7 @@ int dump_cp_exc_proc_task(void *data)
     /* coverity[no_escape] */
     while(1)
     {
-        down(&g_cp_agent_sem);
+        wait_for_completion_state(&cp_exception, TASK_IDLE);
         dump_ok("down g_cp_agent_sem success,g_rdr_mod_id = 0x%x\n",g_rdr_mod_id);
 
         /*非modem ap引起的noc异常，统计复位次数，modem ap noc异常直接复位系统*/
@@ -199,7 +200,7 @@ s32 dump_cp_exc_proc_task_init(void)
     struct task_struct * pid;
     struct sched_param   param = {0,};
 
-    sema_init(&g_cp_agent_sem, 0);
+
 
     pid = (struct task_struct *)kthread_run(dump_cp_exc_proc_task, 0, "dump_cp_exc_proc_task");
     if (IS_ERR((void*)pid))

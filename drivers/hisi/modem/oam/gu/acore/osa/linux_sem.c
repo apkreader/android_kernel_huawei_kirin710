@@ -369,7 +369,7 @@ VOS_UINT32 VOS_SmDelete( VOS_SEM Sm_ID )
               ulTimeOutInMillSec -- the time to wait(0 for ever)
  Return     : VOS_OK on success and errno on failure
  *****************************************************************************/
-VOS_UINT32 VOS_SmP( VOS_SEM Sm_ID, VOS_UINT32 ulTimeOutInMillSec )
+static VOS_UINT32 vos_sem_wait(VOS_SEM Sm_ID, VOS_UINT32 ulTimeOutInMillSec, bool event_wait)
 {
     SEM_CONTROL_BLOCK  *temp_Ptr;
     VOS_INT32           timeintick;
@@ -391,7 +391,12 @@ VOS_UINT32 VOS_SmP( VOS_SEM Sm_ID, VOS_UINT32 ulTimeOutInMillSec )
 
     if (ulTimeOutInMillSec == 0)
     {
-        down(&(temp_Ptr->sem));
+        if (event_wait) {
+            if (down_interruptible(&temp_Ptr->sem))
+                return VOS_ERRNO_SEMA4_P_CANOTP;
+        } else {
+            down(&temp_Ptr->sem);
+        }
 
         return VOS_OK;
     }
@@ -416,6 +421,16 @@ VOS_UINT32 VOS_SmP( VOS_SEM Sm_ID, VOS_UINT32 ulTimeOutInMillSec )
     VOS_SetErrorNo (VOS_ERRNO_SEMA4_P_CANOTP);
     return VOS_ERRNO_SEMA4_P_CANOTP;
 
+}
+
+VOS_UINT32 VOS_SmP( VOS_SEM Sm_ID, VOS_UINT32 ulTimeOutInMillSec )
+{
+    return vos_sem_wait(Sm_ID, ulTimeOutInMillSec, false);
+}
+
+VOS_UINT32 VOS_SmPendEvent(VOS_SEM sem, VOS_UINT32 timeout)
+{
+    return vos_sem_wait(sem, timeout, true);
 }
 
 /*****************************************************************************

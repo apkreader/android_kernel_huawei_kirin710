@@ -828,7 +828,7 @@ VOS_UINT32 VOS_EventRead( VOS_UINT32 ulEvents,
         return VOS_ERR;
     }
 
-    if( VOS_OK != VOS_SmP( ulTempSem, ulTimeOutInMillSec ) )
+    if( VOS_OK != VOS_SmPendEvent( ulTempSem, ulTimeOutInMillSec ) )
     {
         Print("# VOS_EventRead error.\r\n");
         return VOS_ERR;

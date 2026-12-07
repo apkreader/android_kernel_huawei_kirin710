@@ -177,6 +177,11 @@ VOS_UINT32 VOS_SmCreate( VOS_CHAR Sm_Name[4],
 VOS_UINT32 VOS_SmDelete( VOS_SEM Sm_ID );
 
 VOS_UINT32 VOS_SmP( VOS_SEM Sm_ID, VOS_UINT32 ulTimeOutInMillSec );
+#if (VOS_LINUX == VOS_OS_VER)
+VOS_UINT32 VOS_SmPendEvent(VOS_SEM sem, VOS_UINT32 timeout);
+#else
+#define VOS_SmPendEvent VOS_SmP
+#endif
 
 VOS_UINT32 VOS_SmV( VOS_SEM Sm_ID );
 
