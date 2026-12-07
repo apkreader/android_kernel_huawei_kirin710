@@ -29,6 +29,14 @@ config F2FS_FS
 
 	  If unsure, say N.
 
+config F2FS_LEGACY_OTA_PIN
+	bool "Allow privileged late pinning for block-mapped recovery updates"
+	depends on F2FS_FS
+	help
+	  Android uncrypt uses FIBMAP on an already downloaded OTA package.
+	  Allow callers with the capability required for FIBMAP to pin an
+	  existing file on a single non-zoned block device.
+
 config F2FS_STAT_FS
 	bool "F2FS Status Information"
 	depends on F2FS_FS

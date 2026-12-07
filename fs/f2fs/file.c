@@ -3574,7 +3574,10 @@ static int f2fs_ioc_set_pin_file(struct file *filp, unsigned long arg)
 		goto done;
 	}
 
-	if (F2FS_HAS_BLOCKS(inode)) {
+	if (F2FS_HAS_BLOCKS(inode) &&
+	    (!IS_ENABLED(CONFIG_F2FS_LEGACY_OTA_PIN) ||
+	     f2fs_sb_has_blkzoned(sbi) || f2fs_is_multi_device(sbi) ||
+	     !capable(CAP_SYS_RAWIO))) {
 		ret = -EFBIG;
 		goto out;
 	}
