@@ -33,6 +33,15 @@ config KIRIN710_ISP
 	help
 	  Manage the clocks and power domains needed by the Kirin 710 ISP.
 
+config KIRIN710_SENSORHUB
+	tristate "HiSilicon Kirin 710 sensor hub"
+	depends on ARCH_HISI && ARM64 && OF && HI3660_MBOX && IIO
+	select IIO_BUFFER
+	select IIO_KFIFO_BUF
+	help
+	  Start the sensor hub firmware on boards with the Huawei inputhub
+	  device tree and receive its boot status over the always-on mailbox.
+
 config IMX_REMOTEPROC
 	tristate "i.MX remoteproc support"
 	depends on ARCH_MXC

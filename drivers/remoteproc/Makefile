@@ -13,6 +13,7 @@ remoteproc-y				+= remoteproc_elf_loader.o
 obj-$(CONFIG_REMOTEPROC_CDEV)		+= remoteproc_cdev.o
 obj-$(CONFIG_IMX_REMOTEPROC)		+= imx_rproc.o
 obj-$(CONFIG_KIRIN710_ISP)		+= kirin710-hisp120.o kirin710-camera-sensor.o
+obj-$(CONFIG_KIRIN710_SENSORHUB)	+= kirin710-sensorhub.o
 kirin710-hisp120-y			:= kirin710-isp.o kirin710-isp-rpmsg.o
 obj-$(CONFIG_IMX_DSP_REMOTEPROC)	+= imx_dsp_rproc.o
 obj-$(CONFIG_INGENIC_VPU_RPROC)		+= ingenic_rproc.o

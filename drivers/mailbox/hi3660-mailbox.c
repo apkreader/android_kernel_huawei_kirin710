@@ -50,6 +50,11 @@
 
 #define MBOX_MSG_LEN			8
 
+#define KIRIN710_AP_IPC_BASE		0xe896b000
+#define KIRIN710_AO_IPC_BASE		0xfff22000
+#define KIRIN710_AO_IPC_FIRST		200
+#define KIRIN710_AO_IPC_COUNT		2
+
 /**
  * struct hi3660_chan_info - Hi3660 mailbox channel information
  * @dst_irq:	Interrupt vector for remote processor
@@ -328,9 +333,18 @@ static int hi3660_mbox_parse_kirin710(struct hi3660_mbox *mbox)
 		if (of_property_read_u32(child, "index", &index) ||
 		    of_property_read_u32(child, "src_bit", &src) ||
 		    of_property_read_u32(child, "des_bit", &dst) ||
-		    index >= MBOX_CHAN_MAX || src >= 32 || dst >= 32 ||
-		    src == dst)
+		    src >= 32 || dst >= 32 || src == dst)
 			return -EINVAL;
+
+		/* The stock tree numbers the always-on controller from 200. */
+		if (res.start == KIRIN710_AO_IPC_BASE) {
+			if (index < KIRIN710_AO_IPC_FIRST ||
+			    index >= KIRIN710_AO_IPC_FIRST + KIRIN710_AO_IPC_COUNT)
+				return -EINVAL;
+			index -= KIRIN710_AO_IPC_FIRST;
+		} else if (index >= MBOX_CHAN_MAX) {
+			return -EINVAL;
+		}
 
 		if (rx) {
 			ret = of_irq_get(child, 0);
@@ -410,16 +424,27 @@ static struct platform_driver hi3660_mbox_driver = {
 
 struct mbox_chan *kirin710_mbox_request_channel(struct mbox_client *client, unsigned int index)
 {
-	if (index >= MBOX_CHAN_MAX)
-		return ERR_PTR(-EINVAL);
 	struct mbox_chan *chan = ERR_PTR(-EPROBE_DEFER);
 	struct platform_device *pdev;
 	struct device_node *np;
 	struct hi3660_mbox *mbox;
+	resource_size_t base = KIRIN710_AP_IPC_BASE;
+	struct resource res;
 	struct device *dev;
 	int ret;
 
-	np = of_find_compatible_node(NULL, NULL, "hisilicon,HiIPCV230");
+	if (index >= KIRIN710_AO_IPC_FIRST &&
+	    index < KIRIN710_AO_IPC_FIRST + KIRIN710_AO_IPC_COUNT) {
+		base = KIRIN710_AO_IPC_BASE;
+		index -= KIRIN710_AO_IPC_FIRST;
+	} else if (index >= MBOX_CHAN_MAX) {
+		return ERR_PTR(-EINVAL);
+	}
+
+	for_each_compatible_node(np, NULL, "hisilicon,HiIPCV230") {
+		if (!of_address_to_resource(np, 0, &res) && res.start == base)
+			break;
+	}
 	if (!np)
 		return ERR_PTR(-ENODEV);
 

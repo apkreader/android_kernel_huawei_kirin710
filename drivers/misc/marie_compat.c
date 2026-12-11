@@ -446,6 +446,7 @@ static int __init marie_backlight_init(void)
 device_initcall(marie_backlight_init);
 
 /* Minimal /dev/sensorhub + huawei_sensor platform stub so vendor.huawei.hardware.sensors@1.0-service registers cleanly */
+#if !IS_ENABLED(CONFIG_KIRIN710_SENSORHUB)
 #include <linux/poll.h>
 #include <linux/wait.h>
 
@@ -530,6 +531,7 @@ static int __init marie_sensorhub_init(void)
 	return ret;
 }
 device_initcall(marie_sensorhub_init);
+#endif
 
 MODULE_AUTHOR("apkreader");
 MODULE_LICENSE("GPL");
