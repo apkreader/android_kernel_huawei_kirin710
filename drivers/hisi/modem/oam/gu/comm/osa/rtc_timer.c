@@ -1849,7 +1849,7 @@ VOS_VOID RTC_ReportOmInfo(VOS_VOID)
     ulRTCLength = ulRTCTimerDebugInfoLength + ulRTCTimerInfoLength;
 
     pstRTCInfo = (VOS_RTC_OM_INFO_STRU*)VOS_MemAlloc(DOPRA_PID_TIMER, DYNAMIC_MEM_PT,
-                    (VOS_UINT32)(sizeof(VOS_RTC_OM_INFO_STRU) - (VOS_UINT32)(sizeof(VOS_UINT8) * 4) + ulRTCLength));
+                    (VOS_UINT32)(offsetof(VOS_RTC_OM_INFO_STRU, aucValue) + ulRTCLength));
 
     if (VOS_NULL_PTR != pstRTCInfo)
     {

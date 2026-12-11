@@ -145,7 +145,7 @@ typedef struct ipf_ctx {
 	void* peribase;
 	unsigned int reset_time_out;
 	IPF_LIMIT_ADDR_S *limit_addr;
-    unsigned long *memblock_show;
+    u32 *memblock_show;
 	struct ipf_debug* status;
 	int ccore_rst_idle;
 	unsigned int ipf_rst_leave;

@@ -308,7 +308,8 @@ static void __init kirin710_gate_setup(struct device_node *np)
 		 !strcmp(name, "hclk_usb2otgfreq") || !strcmp(name, "pclk_wd0") ||
 		 !strcmp(name, "pclk_wd0_high") || !strcmp(name, "clk_sdio") ||
 		 !strcmp(name, "hclk_sdio") || !strcmp(name, "clk_uart4") ||
-		 !strcmp(name, "pclk_uart4") ||
+		 !strcmp(name, "pclk_uart4") || !strcmp(name, "clk_ipf") ||
+		 !strcmp(name, "clk_ipf_psam") ||
 		 !strcmp(name, "clk_mdm2gps0") || !strcmp(name, "clk_mdm2gps1") ||
 		 !strcmp(name, "clk_mdm2gps2") ||
 		 !strcmp(name, "clk_isp_snclk0") || !strcmp(name, "clk_isp_snclk1") ||

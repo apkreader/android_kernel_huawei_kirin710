@@ -126,9 +126,10 @@ static int ipf_get_limit_addr(void)
     mem_start = type->regions[0].base;
 	mem_end = type->regions[type->cnt-1].base + type->regions[type->cnt-1].size;
 
-    *(g_ipf_ctx.memblock_show) = type->cnt;
+    g_ipf_ctx.memblock_show[0] = min_t(unsigned long, type->cnt, IPF_MEMBLOCK_CNT - 1);
     for(i=0; i < type->cnt; i++){
-        *(g_ipf_ctx.memblock_show + i + 1) = (unsigned int)(type->regions[i].base);
+        if (i < g_ipf_ctx.memblock_show[0])
+            g_ipf_ctx.memblock_show[i + 1] = lower_32_bits(type->regions[i].base);
         if(mem_start > type->regions[i].base){
             mem_start = type->regions[i].base;
         }
@@ -320,14 +321,14 @@ int ipf_init(void)
 	
    	ret = ipf_ctx_init();
    	if(0 != ret) {
-		bsp_err("ipf_ctx_init failed\n");
+		return ret;
 	}
     g_ipf_ctx.desc->config();
     
 	g_ipf_ctx.irq_hd = ipf_int_table;
 	ret = request_irq(g_ipf_ctx.irq, ipf_interrupt, IRQF_SHARED, "ipf", g_ipf_ctx.dev);
 	if(0 != ret) {
-		bsp_err("request irq failed\n");
+		return ret;
 	}
 
     sm->init.status.modem = (unsigned int)IPF_FORRESET_CONTROL_ALLOW;
@@ -544,6 +545,10 @@ unsigned int mdrv_ipf_get_ulbd_num(void)
     unsigned int u32IdleBd;	
 	struct ipf_share_mem_map* sm = bsp_ipf_get_sharemem();
 
+	/* ADS can start while the IPF platform device is still unbound. */
+	if (!READ_ONCE(g_ipf_ctx.status) ||
+	    READ_ONCE(g_ipf_ctx.status->init_ok) != IPF_ACORE_INIT_SUCCESS)
+		return 0;
 	g_ipf_ctx.status->get_bd_num_times++;
 
 	/* if ipf suspended, return 0*/
@@ -554,7 +559,7 @@ unsigned int mdrv_ipf_get_ulbd_num(void)
     if(IPF_FORRESET_CONTROL_FORBID <= g_ipf_ctx.modem_status)
     {
        	g_ipf_ctx.status->mdrv_called_not_init++;
-        return BSP_ERR_IPF_CCORE_RESETTING;
+        return 0;
     }
 
     u32IdleBd = g_ipf_ctx.desc->get_bd_num();
@@ -581,6 +586,8 @@ int mdrv_ipf_config_ulbd(unsigned int u32Num, IPF_CONFIG_ULPARAM_S* pstUlPara)
 {
 	unsigned int i;
 	
+	if (!READ_ONCE(g_ipf_ctx.status))
+		return BSP_ERR_IPF_NOT_INIT;
 	g_ipf_ctx.status->cfg_bd_times++;
 
     /* 参数检查 */
@@ -729,8 +736,8 @@ static int ipf_probe(struct platform_device *pdev)
 
     memset_s(&g_ipf_ctx, sizeof(g_ipf_ctx), 0, sizeof(ipf_ctx_t));
 	g_ipf_ctx.irq = platform_get_irq(pdev, 0);
-	if (unlikely(g_ipf_ctx.irq == 0))
-		return -ENXIO;
+	if (g_ipf_ctx.irq < 0)
+		return g_ipf_ctx.irq;
 
 	g_ipf_ctx.regs = devm_ioremap_resource(&pdev->dev, regs);
 	if (IS_ERR(g_ipf_ctx.regs))
@@ -744,8 +751,8 @@ static int ipf_probe(struct platform_device *pdev)
 
 	g_ipf_ctx.clk = devm_clk_get(g_ipf_ctx.dev, "ipf_clk");
 	if (IS_ERR(g_ipf_ctx.clk)) {
-		bsp_err("ipf clock not available\n");
-		return -ENXIO;
+		return dev_err_probe(&pdev->dev, PTR_ERR(g_ipf_ctx.clk),
+				     "getting ipf_clk\n");
 	} else {
 		ret = clk_prepare_enable(g_ipf_ctx.clk);
 		if (ret) {
@@ -761,7 +768,7 @@ static int ipf_probe(struct platform_device *pdev)
         bsp_err("ipf peribase ioremap_nocache failed\n");
     }
 	g_ipf_ctx.limit_addr = (IPF_LIMIT_ADDR_S *)sm->trans_limit;
-    g_ipf_ctx.memblock_show = (unsigned long *)sm->memlock;
+	g_ipf_ctx.memblock_show = (u32 *)sm->memlock;
 	memset_s((void*)sm->trans_limit, sizeof(sm->trans_limit), 0x0, IPF_TRANS_LIMIT_SIZE);
     memset_s((void*)sm->memlock, sizeof(sm->memlock), 0x0, IPF_ADDR_MEMBLOCK_SIZE);
 
@@ -770,7 +777,11 @@ static int ipf_probe(struct platform_device *pdev)
 		bsp_err("ipf addr limit func disable\n");
 	}
 
-	ipf_init();
+	ret = ipf_init();
+	if (ret) {
+		clk_disable_unprepare(g_ipf_ctx.clk);
+		return dev_err_probe(&pdev->dev, ret, "initializing IPF\n");
+	}
 
 	g_ipf_ctx.pm = &ipf_dev_pm_ops;
 	sm->init.status.acore = IPF_PWR_UP;

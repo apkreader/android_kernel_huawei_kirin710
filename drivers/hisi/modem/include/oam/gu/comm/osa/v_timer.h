@@ -524,7 +524,7 @@ typedef struct
 {
     VOS_MSG_HEADER
     VOS_UINT32                          ulMsgId;
-    VOS_UINT8                           aucValue[4];
+    VOS_UINT8                           aucValue[];
 }VOS_RTC_OM_INFO_STRU;
 
 #ifndef FLOAT_SUPPORT
